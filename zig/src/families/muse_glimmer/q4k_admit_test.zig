@@ -16,6 +16,7 @@ const Info = struct { name: []const u8, shape: [2]u64, rank: u8, kind: gguf.Tens
 /// One defect at a time; the default builds a file `admit` must accept.
 pub const Defect = struct {
     arch: []const u8 = admit.arch,
+    official: bool = false,
     block_count: ?u64 = null,
     drop_key: []const u8 = "",
     split: ?u64 = null,
@@ -47,14 +48,19 @@ fn infosFor(c: config.Config, d: Defect) ![]Info {
     const H: u64 = c.hidden;
     const names = [_][]const u8{ "attn_norm", "attn_q", "attn_k", "attn_v", "attn_gate", "attn_output", "post_attention_norm", "ffn_norm", "ffn_gate", "ffn_up", "ffn_down", "post_ffw_norm" };
     const shapes = [_][2]u64{ .{ H, 1 }, .{ H, c.qDim() }, .{ H, c.kvDim() }, .{ H, c.kvDim() }, .{ H, c.qDim() }, .{ c.qDim(), H }, .{ H, 1 }, .{ H, 1 }, .{ H, c.intermediate }, .{ H, c.intermediate }, .{ c.intermediate, H }, .{ H, 1 } };
-    try list.append(t.allocator, .{ .name = "token_embd.weight", .shape = .{ H, c.vocab }, .rank = 2, .kind = .bf16 });
+    try list.append(t.allocator, .{ .name = "token_embd.weight", .shape = .{ H, c.vocab }, .rank = 2, .kind = if (d.official) .q4_k else .bf16 });
     for (0..c.layers) |li| for (names, shapes) |n, s| {
         const name = try std.fmt.allocPrint(t.allocator, "blk.{d}.{s}.weight", .{ li, n });
         const norm = s[1] == 1;
         try list.append(t.allocator, .{ .name = name, .shape = s, .rank = if (norm) 1 else 2, .kind = if (norm) d.norm_kind else .q4_k });
     };
+    if (d.official) {
+        for (0..c.layers) |li| for ([_][]const u8{ "attn_q_norm", "attn_k_norm" }) |name| {
+            try list.append(t.allocator, .{ .name = try std.fmt.allocPrint(t.allocator, "blk.{d}.{s}.weight", .{ li, name }), .shape = .{ c.head_dim, 1 }, .rank = 1, .kind = .f32 });
+        };
+    }
     try list.append(t.allocator, .{ .name = "output_norm.weight", .shape = .{ H, 1 }, .rank = 1, .kind = d.norm_kind });
-    try list.append(t.allocator, .{ .name = "output.weight", .shape = .{ H, c.vocab }, .rank = 2, .kind = .bf16 });
+    try list.append(t.allocator, .{ .name = "output.weight", .shape = .{ H, c.vocab }, .rank = 2, .kind = if (d.official) .q4_k else .bf16 });
     if (d.extra.len > 0) try list.append(t.allocator, .{ .name = try t.allocator.dupe(u8, d.extra), .shape = .{ H, 1 }, .rank = 1, .kind = .f32 });
     var out: std.ArrayList(Info) = .empty;
     for (list.items) |info| {
@@ -103,13 +109,13 @@ pub fn build(c: config.Config, d: Defect) !Doc {
     var w: std.ArrayList(u8) = .empty;
     errdefer w.deinit(t.allocator);
     const keys = [_]struct { k: []const u8, v: u64 }{
-        .{ .k = admit.arch ++ ".block_count", .v = d.block_count orelse c.layers },
-        .{ .k = admit.arch ++ ".embedding_length", .v = c.hidden },
-        .{ .k = admit.arch ++ ".feed_forward_length", .v = c.intermediate },
-        .{ .k = admit.arch ++ ".attention.head_count", .v = c.n_heads },
-        .{ .k = admit.arch ++ ".attention.head_count_kv", .v = c.n_kv },
-        .{ .k = admit.arch ++ ".attention.key_length", .v = c.head_dim },
-        .{ .k = admit.arch ++ ".context_length", .v = c.max_pos },
+        .{ .k = if (d.official) admit.official_arch ++ ".block_count" else admit.arch ++ ".block_count", .v = d.block_count orelse c.layers },
+        .{ .k = if (d.official) admit.official_arch ++ ".embedding_length" else admit.arch ++ ".embedding_length", .v = c.hidden },
+        .{ .k = if (d.official) admit.official_arch ++ ".feed_forward_length" else admit.arch ++ ".feed_forward_length", .v = c.intermediate },
+        .{ .k = if (d.official) admit.official_arch ++ ".attention.head_count" else admit.arch ++ ".attention.head_count", .v = c.n_heads },
+        .{ .k = if (d.official) admit.official_arch ++ ".attention.head_count_kv" else admit.arch ++ ".attention.head_count_kv", .v = c.n_kv },
+        .{ .k = if (d.official) admit.official_arch ++ ".attention.key_length" else admit.arch ++ ".attention.key_length", .v = c.head_dim },
+        .{ .k = if (d.official) admit.official_arch ++ ".context_length" else admit.arch ++ ".context_length", .v = c.max_pos },
     };
     var n_kv: u64 = 1 + @as(u64, @intFromBool(d.split != null)) + @as(u64, if (d.alignment != null) 2 else 0);
     for (keys) |kv| n_kv += @intFromBool(!std.mem.eql(u8, kv.k, d.drop_key));
@@ -119,7 +125,7 @@ pub fn build(c: config.Config, d: Defect) !Doc {
     try int(&w, u64, n_kv);
     try str(&w, "general.architecture");
     try int(&w, u32, @backingInt(gguf.MetadataKind.string));
-    try str(&w, d.arch);
+    try str(&w, if (d.official) admit.official_arch else d.arch);
     if (d.split) |n| try kvU32(&w, "split.count", n);
     if (d.alignment) |alignment| {
         try kvU32(&w, "general.alignment", alignment);
@@ -151,7 +157,8 @@ pub fn build(c: config.Config, d: Defect) !Doc {
             .q4_k => fixture.fillBlocks(prng.random(), data),
             .f32 => for (0..data.len / 4) |e| {
                 const low: u32 = if (std.mem.eql(u8, i.name, d.inexact) and e == 3) 1 else 0;
-                std.mem.writeInt(u32, data[e * 4 ..][0..4], (0x3F80 + @as(u32, @intCast(e % 64))) << 16 | low, .little);
+                const bits: u32 = if (d.official and std.mem.endsWith(u8, i.name, "attn_q_norm.weight")) @bitCast(c.qk_scale_factor) else if (d.official and std.mem.endsWith(u8, i.name, "attn_k_norm.weight")) @bitCast(@as(f32, 1.0)) else (0x3F80 + @as(u32, @intCast(e % 64))) << 16;
+                std.mem.writeInt(u32, data[e * 4 ..][0..4], bits ^ low, .little);
             },
             else => prng.random().bytes(data),
         }
@@ -270,4 +277,13 @@ test "q4k admit: the Muse Glimmer 1.5 30B config's GGUF layout fits Q4_K blocks 
 pub fn diagnostic(problem: *const admit.Problem) []const u8 {
     if (comptime @hasDecl(admit.Problem, "name")) return problem.name();
     return problem.name;
+}
+
+test "official hyphen profile is identified but never admitted until global kernels exist" {
+    try expectRefused(error.UnsupportedQuantizedGlobals, "token_embd.weight", .{ .official = true });
+    try expectRefused(error.InexactNorm, "blk.1.attn_q_norm.weight", .{ .official = true, .inexact = "blk.1.attn_q_norm.weight" });
+    try expectRefused(error.InexactNorm, "blk.0.attn_k_norm.weight", .{ .official = true, .inexact = "blk.0.attn_k_norm.weight" });
+    try expectRefused(error.MissingTensor, "blk.0.attn_q_norm.weight", .{ .official = true, .missing = "blk.0.attn_q_norm.weight" });
+    try expectRefused(error.UnsupportedTensorKind, "token_embd.weight", .{ .official = true, .kind = .{ .name = "token_embd.weight", .kind = .bf16 } });
+    try expectRefused(error.GgufConfigMismatch, "muse-glimmer.block_count", .{ .official = true, .block_count = 3 });
 }
