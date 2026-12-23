@@ -34,6 +34,8 @@ pub const Model = struct {
     lm_head: Linear,
     layers: []Layer,
     has_exl3: bool = false,
+    /// Official GGUF converter stores shifted layer norms and interleaved Q/K RoPE.
+    gguf_official_layout: bool = false,
     owned: std.ArrayList(mtl.Buffer) = .empty,
 
     pub fn lmHeadStride(m: *const Model) u32 {

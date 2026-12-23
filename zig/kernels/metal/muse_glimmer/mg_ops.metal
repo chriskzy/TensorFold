@@ -112,6 +112,7 @@ struct FusedNormArgs {
   uint ntaps;
   uint tap_idx; // 0xffffffff = no tap
   uint pre_is_gemma; // 1 = Gemma (1+w), 0 = plain (w)
+  float post_weight_offset;
 };
 
 // 3b. Fused Gemma post-norm + residual add + optional DFlash-2 tap + next pre-norm (register-cached).
@@ -168,10 +169,10 @@ struct FusedNormArgs {
       const float4 u = uv[idx];
       const float4 wv = mg_load_bf16x4(w_post + (d4 << 2));
       const float4 normed_bf = float4(
-          float(bfloat(u.x * rstd_u * (1.0f + wv.x))),
-          float(bfloat(u.y * rstd_u * (1.0f + wv.y))),
-          float(bfloat(u.z * rstd_u * (1.0f + wv.z))),
-          float(bfloat(u.w * rstd_u * (1.0f + wv.w))));
+          float(bfloat(u.x * rstd_u * (a.post_weight_offset + wv.x))),
+          float(bfloat(u.y * rstd_u * (a.post_weight_offset + wv.y))),
+          float(bfloat(u.z * rstd_u * (a.post_weight_offset + wv.z))),
+          float(bfloat(u.w * rstd_u * (a.post_weight_offset + wv.w))));
       const float4 rv = mg_bf16x4(rr[d4]);
       const uint2 h_packed = mg_pack_bf4(rv + normed_bf);
       rr[d4] = h_packed;
@@ -185,10 +186,10 @@ struct FusedNormArgs {
       const float4 u = mg_bf16x4(ur[d4]);
       const float4 wv = mg_load_bf16x4(w_post + (d4 << 2));
       const float4 normed_bf = float4(
-          float(bfloat(u.x * rstd_u * (1.0f + wv.x))),
-          float(bfloat(u.y * rstd_u * (1.0f + wv.y))),
-          float(bfloat(u.z * rstd_u * (1.0f + wv.z))),
-          float(bfloat(u.w * rstd_u * (1.0f + wv.w))));
+          float(bfloat(u.x * rstd_u * (a.post_weight_offset + wv.x))),
+          float(bfloat(u.y * rstd_u * (a.post_weight_offset + wv.y))),
+          float(bfloat(u.z * rstd_u * (a.post_weight_offset + wv.z))),
+          float(bfloat(u.w * rstd_u * (a.post_weight_offset + wv.w))));
       const float4 rv = mg_bf16x4(rr[d4]);
       const uint2 h_packed = mg_pack_bf4(rv + normed_bf);
       rr[d4] = h_packed;
@@ -249,10 +250,10 @@ struct FusedNormArgs {
     const float4 u = mg_bf16x4(ur[d4]);
     const float4 wv = mg_load_bf16x4(w + (d4 << 2));
     const float4 normed_bf = float4(
-        float(bfloat(u.x * rstd * (1.0f + wv.x))),
-        float(bfloat(u.y * rstd * (1.0f + wv.y))),
-        float(bfloat(u.z * rstd * (1.0f + wv.z))),
-        float(bfloat(u.w * rstd * (1.0f + wv.w))));
+        float(bfloat(u.x * rstd * (a.post_weight_offset + wv.x))),
+        float(bfloat(u.y * rstd * (a.post_weight_offset + wv.y))),
+        float(bfloat(u.z * rstd * (a.post_weight_offset + wv.z))),
+        float(bfloat(u.w * rstd * (a.post_weight_offset + wv.w))));
     const float4 rv = mg_bf16x4(rr[d4]);
     rr[d4] = mg_pack_bf4(rv + normed_bf);
   }
@@ -330,19 +331,21 @@ struct FusedNormArgs {
   const uint half_d = a.head_dim >> 1; // 64
   if (tid >= half_d) return;
 
+  const uint i0 = a.interleaved ? tid*2u : tid;
+  const uint i1 = a.interleaved ? tid*2u+1u : tid+half_d;
   const RowMeta meta = mrows[r];
   const bool is_q = (h < a.n_heads);
 
   float x0, x1;
   if (is_q) {
     device bfloat* qh = q + (ulong(r) * a.n_heads + h) * a.head_dim;
-    x0 = float(qh[tid]);
-    x1 = float(qh[tid + half_d]);
+    x0 = float(qh[i0]);
+    x1 = float(qh[i1]);
   } else {
     const uint kvh = h - a.n_heads;
     device const bfloat* kh = k_in + (ulong(r) * a.n_kv + kvh) * a.head_dim;
-    x0 = float(kh[tid]);
-    x1 = float(kh[tid + half_d]);
+    x0 = float(kh[i0]);
+    x1 = float(kh[i1]);
   }
 
   float ss = x0 * x0 + x1 * x1;
@@ -368,15 +371,15 @@ struct FusedNormArgs {
 
   if (is_q) {
     device bfloat* qh = q + (ulong(r) * a.n_heads + h) * a.head_dim;
-    qh[tid] = bfloat(y0);
-    qh[tid + half_d] = bfloat(y1);
+    qh[i0] = bfloat(y0);
+    qh[i1] = bfloat(y1);
   } else {
     const uint kvh = h - a.n_heads;
     const uint cache_pos = (a.ring_mask != 0u) ? (meta.pos & a.ring_mask) : meta.pos;
     // Cache layout: [slot, kv_stride_slot, n_kv, head_dim]
     const ulong dst_off = ((ulong(meta.slot) * a.kv_stride_slot + cache_pos) * a.n_kv + kvh) * a.head_dim;
-    k_cache[dst_off + tid] = bfloat(y0);
-    k_cache[dst_off + tid + half_d] = bfloat(y1);
+    k_cache[dst_off + i0] = bfloat(y0);
+    k_cache[dst_off + i1] = bfloat(y1);
     device const bfloat* vh = v_in + (ulong(r) * a.n_kv + kvh) * a.head_dim;
     v_cache[dst_off + tid] = vh[tid];
     v_cache[dst_off + tid + half_d] = vh[tid + half_d];

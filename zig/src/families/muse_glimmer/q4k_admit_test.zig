@@ -8,7 +8,10 @@ const fixture = @import("q4k_fixture.zig");
 const t = std.testing;
 
 pub fn tiny() config.Config {
-    return .{ .layers = 2, .hidden = 256, .intermediate = 512, .n_heads = 2, .n_kv = 1, .head_dim = 128, .vocab = 8, .max_pos = 64 };
+    var c: config.Config = .{ .layers = 2, .hidden = 256, .intermediate = 512, .n_heads = 2, .n_kv = 1, .head_dim = 128, .vocab = 8, .max_pos = 64 };
+    c.rope_theta[0] = 500000;
+    c.rope_theta[1] = 500000;
+    return c;
 }
 
 const Info = struct { name: []const u8, shape: [2]u64, rank: u8, kind: gguf.TensorKind };
@@ -17,6 +20,8 @@ const Info = struct { name: []const u8, shape: [2]u64, rank: u8, kind: gguf.Tens
 pub const Defect = struct {
     arch: []const u8 = admit.arch,
     official: bool = false,
+    wrong_pattern: bool = false,
+    wrong_scale: bool = false,
     block_count: ?u64 = null,
     drop_key: []const u8 = "",
     split: ?u64 = null,
@@ -117,7 +122,7 @@ pub fn build(c: config.Config, d: Defect) !Doc {
         .{ .k = if (d.official) admit.official_arch ++ ".attention.key_length" else admit.arch ++ ".attention.key_length", .v = c.head_dim },
         .{ .k = if (d.official) admit.official_arch ++ ".context_length" else admit.arch ++ ".context_length", .v = c.max_pos },
     };
-    var n_kv: u64 = 1 + @as(u64, @intFromBool(d.split != null)) + @as(u64, if (d.alignment != null) 2 else 0);
+    var n_kv: u64 = 1 + @as(u64, if (d.official) 10 else 0) + @as(u64, @intFromBool(d.split != null)) + @as(u64, if (d.alignment != null) 2 else 0);
     for (keys) |kv| n_kv += @intFromBool(!std.mem.eql(u8, kv.k, d.drop_key));
     try w.appendSlice(t.allocator, "GGUF");
     try int(&w, u32, 3);
@@ -134,6 +139,24 @@ pub fn build(c: config.Config, d: Defect) !Doc {
         try str(&w, if (d.padding == 0) "" else "x");
     }
     for (keys) |kv| if (!std.mem.eql(u8, kv.k, d.drop_key)) try kvU32(&w, kv.k, kv.v);
+    if (d.official) {
+        try kvU32(&w, admit.official_arch ++ ".attention.value_length", c.head_dim);
+        try kvU32(&w, admit.official_arch ++ ".rope.dimension_count", c.head_dim);
+        try kvU32(&w, admit.official_arch ++ ".vocab_size", c.vocab);
+        try kvU32(&w, admit.official_arch ++ ".attention.sliding_window", c.sliding_window);
+        for ([_][]const u8{ ".attention.layer_norm_rms_epsilon", ".final_logit_softcapping", ".logit_scale", ".rope.freq_base_swa", ".rope.freq_base" }, [_]f32{ c.rms_norm_eps, c.final_logit_softcapping, if (d.wrong_scale) c.output_multiplier + 1 else c.output_multiplier, c.rope_theta[0], c.rope_theta[0] }) |key, v| {
+            const full = try std.fmt.allocPrint(t.allocator, "{s}{s}", .{ admit.official_arch, key });
+            defer t.allocator.free(full);
+            try str(&w, full);
+            try int(&w, u32, @backingInt(gguf.MetadataKind.float32));
+            try int(&w, u32, @bitCast(v));
+        }
+        try str(&w, admit.official_arch ++ ".attention.sliding_window_pattern");
+        try int(&w, u32, @backingInt(gguf.MetadataKind.array));
+        try int(&w, u32, @backingInt(gguf.MetadataKind.boolean));
+        try int(&w, u64, c.layers);
+        for (0..c.layers) |i| try int(&w, u8, @intFromBool(if (d.wrong_pattern and i == 0) c.is_full[i] else !c.is_full[i]));
+    }
     const offsets = try t.allocator.alloc(u64, infos.len);
     errdefer t.allocator.free(offsets);
     var at: u64 = 0;
@@ -298,4 +321,6 @@ test "official hyphen profile admits only strict quantized globals and uniform n
     try expectRefused(error.MissingTensor, "blk.0.attn_q_norm.weight", .{ .official = true, .missing = "blk.0.attn_q_norm.weight" });
     try expectRefused(error.UnsupportedTensorKind, "token_embd.weight", .{ .official = true, .kind = .{ .name = "token_embd.weight", .kind = .bf16 } });
     try expectRefused(error.GgufConfigMismatch, "muse-glimmer.block_count", .{ .official = true, .block_count = 3 });
+    try expectRefused(error.GgufConfigMismatch, "muse-glimmer.attention.sliding_window_pattern", .{ .official = true, .wrong_pattern = true });
+    try expectRefused(error.GgufConfigMismatch, "muse-glimmer.logit_scale", .{ .official = true, .wrong_scale = true });
 }

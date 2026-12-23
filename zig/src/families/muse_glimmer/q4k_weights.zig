@@ -153,6 +153,7 @@ pub fn open(a: std.mem.Allocator, device: mtl.Device, path: [:0]const u8, c: con
             .a = a,
             .c = c,
             .embed = embedding,
+            .gguf_official_layout = plan.embed.kind == .q4_k,
             .final_norm = final_norm,
             .lm_head = slotAs(@FieldType(weights.Model, "lm_head"), lm_head),
             .layers = layers,

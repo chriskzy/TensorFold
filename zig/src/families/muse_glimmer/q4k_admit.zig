@@ -190,8 +190,44 @@ fn uniformF32(doc: *const gguf.Document, problem: *Problem, name: []const u8, co
             return fail(problem, name, "non-uniform or unexpected Q/K norm; cannot fold into weightless QK normalization", error.InexactNorm);
     }
 }
+fn needFloat(doc: *const gguf.Document, problem: *Problem, key: []const u8, want: f32) Error!void {
+    const v = doc.get(key) orelse return fail(problem, key, "required official metadata is missing", error.GgufConfigMismatch);
+    const got = v.float() catch return fail(problem, key, "official metadata must be floating point", error.GgufConfigMismatch);
+    if (!std.math.isFinite(got) or got != @as(f64, want)) return fail(problem, key, "official metadata disagrees with config", error.GgufConfigMismatch);
+}
+fn officialGeometry(c: config.Config, doc: *const gguf.Document, problem: *Problem) Error!void {
+    try need(doc, problem, official_arch ++ ".attention.key_length", c.head_dim);
+    try need(doc, problem, official_arch ++ ".attention.value_length", c.head_dim);
+    try need(doc, problem, official_arch ++ ".rope.dimension_count", c.head_dim);
+    try need(doc, problem, official_arch ++ ".vocab_size", c.vocab);
+    try need(doc, problem, official_arch ++ ".context_length", c.max_pos);
+    try need(doc, problem, official_arch ++ ".attention.sliding_window", c.sliding_window);
+    try needFloat(doc, problem, official_arch ++ ".attention.layer_norm_rms_epsilon", c.rms_norm_eps);
+    try needFloat(doc, problem, official_arch ++ ".final_logit_softcapping", c.final_logit_softcapping);
+    try needFloat(doc, problem, official_arch ++ ".logit_scale", c.output_multiplier);
+    const pattern_key = official_arch ++ ".attention.sliding_window_pattern";
+    const pv = doc.get(pattern_key) orelse return fail(problem, pattern_key, "required official sliding-window pattern missing", error.GgufConfigMismatch);
+    if (pv != .array or pv.array.kind != .boolean or pv.array.len != c.layers) return fail(problem, pattern_key, "invalid official sliding-window pattern", error.GgufConfigMismatch);
+    var it = pv.array.iterator();
+    var theta: ?f32 = null;
+    for (0..c.layers) |i| {
+        const item = (it.next() catch return fail(problem, pattern_key, "invalid pattern entry", error.GgufConfigMismatch)) orelse return fail(problem, pattern_key, "missing pattern entry", error.GgufConfigMismatch);
+        if (item != .boolean or item.boolean == c.is_full[i]) return fail(problem, pattern_key, "pattern disagrees with config", error.GgufConfigMismatch);
+        if (c.is_full[i]) {
+            if (c.rope_theta[i] != 0) return fail(problem, pattern_key, "official full attention must not rotate", error.GgufConfigMismatch);
+        } else {
+            if (c.rope_theta[i] <= 0 or (theta != null and theta.? != c.rope_theta[i])) return fail(problem, pattern_key, "unsupported official sliding RoPE pattern", error.GgufConfigMismatch);
+            theta = c.rope_theta[i];
+        }
+    }
+    const freq = theta orelse return fail(problem, pattern_key, "no sliding layer", error.GgufConfigMismatch);
+    try needFloat(doc, problem, official_arch ++ ".rope.freq_base_swa", freq);
+    try needFloat(doc, problem, official_arch ++ ".rope.freq_base", freq);
+}
+
 pub fn validateOfficial(c: config.Config, doc: *const gguf.Document, problem: *Problem) Error!void {
     try metadata(official_arch, c, doc, problem);
+    try officialGeometry(c, doc, problem);
     if (c.hidden % q4k.block_values != 0 or c.intermediate % q4k.block_values != 0 or c.qDim() % q4k.block_values != 0)
         return fail(problem, "config.json", "hidden, intermediate and query widths must be multiples of 256", error.TensorShape);
     _ = try slot(doc, problem, "token_embd.weight", .q4k, .{ c.hidden, c.vocab });
