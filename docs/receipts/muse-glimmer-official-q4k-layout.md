@@ -65,3 +65,46 @@ are success, 27/27 steps and 7/7 passed. None of the three runs opens a model
 file. Full model token identity, real checkpoint quality, throughput,
 other GPU architectures and DFlash-2 with quantized globals remain
 unqualified.
+
+## Current-head real checkpoint smoke (Apple M4 Max)
+
+After the synthetic qualification, the exact independent compatibility
+head `9b9049258e1d2c55a91e12d4fd0fff84c3738dca` was built locally with
+`zig build native -j1 --summary all` (87/87 steps, exit 0). Native
+executable SHA-256:
+`b45261231662ee8a2450d9ef0f9789f21fe5b30f9ce8c5e3e5f1fc232893a627`.
+
+The existing official 30B Q4_K text GGUF was loaded on the same Mac,
+with a single lane, 8192-token context, greedy temperature 0, at most 96
+output tokens, explicit no-thinking request, no drafts, no prompt cache,
+no pull or update check. The server was temporary and loopback-only.
+These are the exact three prompts from the earlier local matched
+compatibility/grid comparison, not a newly scored broad test suite:
+
+1. `Return only the number 42.`
+2. `Read this synthetic reference before answering. ` followed by
+   `The red sailboat is east of the white lighthouse. The flag is blue. `
+   repeated 20 times, then ` Return only the flag colour.`
+3. Identical to prompt 2 with 42 repetitions instead.
+
+The complete emitted token-ID vectors, their digests, exact text,
+prompt/completion counts, and stop reason were checked against the
+previous local reference. All three matched exactly, totaling **131
+generated token IDs**. No prompt cache was used.
+
+| Prompt | Input tokens | Generated tokens | Exact answer | Finish |
+|:--|--:|--:|:--|:--|
+| 1 | 159 | 24 | 42 | stop |
+| 2 | 486 | 55 | blue | stop |
+| 3 | 838 | 52 | blue | stop |
+
+[Sanitized real smoke receipt](muse-glimmer-official-q4k-real-smoke.json)
+records the full token digests and counts without private paths, host
+identifiers, model bytes or server logs. The comparison harness exited 0,
+the model-directory file metadata remained unchanged, and the temporary
+server drained and stopped; its loopback listener was confirmed closed.
+No model was re-downloaded, copied, moved or re-hashed. This is an actual
+local checkpoint smoke across three deterministic prompts, not a claim
+of broad knowledge accuracy, performance gain, structured output/tool
+support, other devices, or DFlash-2 compatibility. The separate optional
+grammar library was not loaded for this plain-text smoke.
