@@ -102,6 +102,11 @@ pub fn addTargets(
         },
     });
     const mg_run = b.addRunArtifact(b.addTest(.{ .root_module = test_mod }));
+    const official = b.addTest(.{ .root_module = test_mod, .filters = &.{ "Q4_K FP32 logits", "Q4_K embedding GPU", "Q4_K quantized globals", "Official GGUF" } });
+    b.step("compile-muse-glimmer-official-q4k-metal", "Compile the focused Glimmer compatibility tests without device access").dependOn(&official.step);
+    const official_run = b.addRunArtifact(official);
+    official_run.has_side_effects = true;
+    b.step("test-muse-glimmer-official-q4k-metal", "Only the synthetic Glimmer official Q4_K compatibility device tests (no checkpoint)").dependOn(&official_run.step);
     const fix_mod = b.createModule(.{
         .root_source_file = b.path("zig/tests/muse_glimmer/fixtures_test.zig"),
         .target = target,

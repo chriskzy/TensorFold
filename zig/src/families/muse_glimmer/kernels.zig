@@ -27,6 +27,7 @@ pub const NormArgs = extern struct {
     x_stride: u32,
     y_stride: u32,
     eps: f32,
+    post_weight_offset: f32 = 1.0,
 };
 
 pub const RowMeta = extern struct {
@@ -44,6 +45,7 @@ pub const QkRopeArgs = extern struct {
     eps: f32,
     qk_scale: f32,
     theta: f32,
+    interleaved: u32 = 0,
 };
 
 pub const AttnArgs = extern struct {
@@ -68,6 +70,7 @@ pub const FusedNormArgs = extern struct {
     ntaps: u32,
     tap_idx: u32,
     pre_is_gemma: u32,
+    post_weight_offset: f32 = 1.0,
 };
 
 pub const SoftcapArgs = extern struct {

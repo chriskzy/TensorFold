@@ -57,6 +57,7 @@ struct NormArgs {
   uint x_stride;
   uint y_stride;
   float eps;
+  float post_weight_offset;
 };
 
 struct RowMeta {
@@ -74,6 +75,7 @@ struct QkRopeArgs {
   float eps;
   float qk_scale;
   float theta;         // 0.0 for NoPE (full layers), > 0 for RoPE (sliding layers)
+  uint interleaved;   // official GGUF Q/K rows use interleaved rotary pairs
 };
 
 struct AttnArgs {

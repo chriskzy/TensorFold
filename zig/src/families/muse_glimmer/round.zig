@@ -127,6 +127,7 @@ pub const Scratch = struct {
         for (segments) |seg| total += seg.rows;
         if (total == 0 or total > sc.max_rows or ids_in.len != total) return error.InvalidBatch;
 
+        for (ids_in) |id| if (id >= st.c.vocab) return error.InvalidToken;
         @memcpy(sc.ids.slice(u32, total), ids_in);
         const mr = sc.mrows.slice(kernels.RowMeta, total);
         var idx: u32 = 0;

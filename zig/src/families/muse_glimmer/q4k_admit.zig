@@ -5,6 +5,7 @@ const config = @import("config.zig");
 const q4k = @import("q4k.zig");
 
 pub const arch = "muse_glimmer";
+pub const official_arch = "muse-glimmer";
 
 pub const Error = error{
     AmbiguousGguf,
@@ -126,22 +127,22 @@ fn optional(doc: *const gguf.Document, problem: *Problem, key: []const u8, want:
     if (doc.get(key) != null) try need(doc, problem, key, want);
 }
 
-fn metadata(c: config.Config, doc: *const gguf.Document, problem: *Problem) Error!void {
+fn metadata(comptime namespace: []const u8, c: config.Config, doc: *const gguf.Document, problem: *Problem) Error!void {
     const a = doc.get("general.architecture") orelse return fail(problem, "general.architecture", "missing", error.NotMuseGlimmerGguf);
-    if (a != .string or !std.mem.eql(u8, a.string, arch)) return fail(problem, "general.architecture", "is not muse_glimmer", error.NotMuseGlimmerGguf);
+    if (a != .string or !std.mem.eql(u8, a.string, namespace)) return fail(problem, "general.architecture", "architecture does not match selected profile", error.NotMuseGlimmerGguf);
     if (doc.get("split.count")) |v| {
         const n = v.unsigned() catch return fail(problem, "split.count", "is not an unsigned integer", error.SplitGguf);
         if (n != 1) return fail(problem, "split.count", "split GGUF files are not admitted", error.SplitGguf);
     }
-    try need(doc, problem, arch ++ ".block_count", c.layers);
-    try need(doc, problem, arch ++ ".embedding_length", c.hidden);
-    try need(doc, problem, arch ++ ".feed_forward_length", c.intermediate);
-    try need(doc, problem, arch ++ ".attention.head_count", c.n_heads);
-    try need(doc, problem, arch ++ ".attention.head_count_kv", c.n_kv);
-    try optional(doc, problem, arch ++ ".attention.key_length", c.head_dim);
-    try optional(doc, problem, arch ++ ".attention.value_length", c.head_dim);
-    try optional(doc, problem, arch ++ ".context_length", c.max_pos);
-    try optional(doc, problem, arch ++ ".vocab_size", c.vocab);
+    try need(doc, problem, namespace ++ ".block_count", c.layers);
+    try need(doc, problem, namespace ++ ".embedding_length", c.hidden);
+    try need(doc, problem, namespace ++ ".feed_forward_length", c.intermediate);
+    try need(doc, problem, namespace ++ ".attention.head_count", c.n_heads);
+    try need(doc, problem, namespace ++ ".attention.head_count_kv", c.n_kv);
+    try optional(doc, problem, namespace ++ ".attention.key_length", c.head_dim);
+    try optional(doc, problem, namespace ++ ".attention.value_length", c.head_dim);
+    try optional(doc, problem, namespace ++ ".context_length", c.max_pos);
+    try optional(doc, problem, namespace ++ ".vocab_size", c.vocab);
 }
 
 /// Every F32 norm value must already be a BF16 value, so the BF16 copy the kernels read is exact.
@@ -176,12 +177,100 @@ fn slot(doc: *const gguf.Document, problem: *Problem, name: []const u8, class: C
     return .{ .offset = absolute, .bytes = t.len, .kind = t.kind };
 }
 
-/// Checks the GGUF against `c` and returns every tensor's place; nothing is read but norm values.
-pub fn admit(a: std.mem.Allocator, c: config.Config, doc: *const gguf.Document, problem: *Problem) Error!Plan {
-    try metadata(c, doc, problem);
+/// Called after slot() established shape, kind and exact BF16 representation.
+/// A nonfinite learned norm cannot yield an admitted numerical model. Keep this
+/// new official-profile guarantee independent of the legacy underscore profile.
+fn finiteOfficialNorm(doc: *const gguf.Document, problem: *Problem, name: []const u8) Error!void {
+    const tensor = doc.getTensor(name) orelse return fail(problem, name, "required norm is missing", error.MissingTensor);
+    const width: usize = if (tensor.kind == .bf16) 2 else 4;
+    var i: usize = 0;
+    while (i < tensor.bytes.len) : (i += width) {
+        const bits: u16 = std.mem.readInt(u16, tensor.bytes[i + width - 2 ..][0..2], .little);
+        if (bits & 0x7f80 == 0x7f80) return fail(problem, name, "official norm contains a nonfinite weight", error.InexactNorm);
+    }
+}
+
+/// Validate the official profile. All
+/// extra Q/K norms must match the current weightless QK norm semantics exactly.
+fn uniformF32(doc: *const gguf.Document, problem: *Problem, name: []const u8, count: u64, value: f32) Error!void {
+    const tensor = doc.getTensor(name) orelse return fail(problem, name, "required norm is missing", error.MissingTensor);
+    if (tensor.kind != .f32) return fail(problem, name, "official Q/K norm must be F32", error.UnsupportedTensorKind);
+    if (tensor.rank != 1 or tensor.shape[0] != count) return fail(problem, name, "Q/K norm shape disagrees with config", error.TensorShape);
+    const bits: u32 = @bitCast(value);
+    var i: usize = 0;
+    while (i < tensor.bytes.len) : (i += 4) {
+        if (std.mem.readInt(u32, tensor.bytes[i..][0..4], .little) != bits)
+            return fail(problem, name, "non-uniform or unexpected Q/K norm; cannot fold into weightless QK normalization", error.InexactNorm);
+    }
+}
+fn needFloat(doc: *const gguf.Document, problem: *Problem, key: []const u8, want: f32) Error!void {
+    const v = doc.get(key) orelse return fail(problem, key, "required official metadata is missing", error.GgufConfigMismatch);
+    const got = v.float() catch return fail(problem, key, "official metadata must be floating point", error.GgufConfigMismatch);
+    if (!std.math.isFinite(got) or got != @as(f64, want)) return fail(problem, key, "official metadata disagrees with config", error.GgufConfigMismatch);
+}
+fn officialGeometry(c: config.Config, doc: *const gguf.Document, problem: *Problem) Error!void {
+    try need(doc, problem, official_arch ++ ".attention.key_length", c.head_dim);
+    try need(doc, problem, official_arch ++ ".attention.value_length", c.head_dim);
+    try need(doc, problem, official_arch ++ ".rope.dimension_count", c.head_dim);
+    try need(doc, problem, official_arch ++ ".vocab_size", c.vocab);
+    try need(doc, problem, official_arch ++ ".context_length", c.max_pos);
+    try need(doc, problem, official_arch ++ ".attention.sliding_window", c.sliding_window);
+    try needFloat(doc, problem, official_arch ++ ".attention.layer_norm_rms_epsilon", c.rms_norm_eps);
+    try needFloat(doc, problem, official_arch ++ ".final_logit_softcapping", c.final_logit_softcapping);
+    try needFloat(doc, problem, official_arch ++ ".logit_scale", c.output_multiplier);
+    const pattern_key = official_arch ++ ".attention.sliding_window_pattern";
+    const pv = doc.get(pattern_key) orelse return fail(problem, pattern_key, "required official sliding-window pattern missing", error.GgufConfigMismatch);
+    if (pv != .array or pv.array.kind != .boolean or pv.array.len != c.layers) return fail(problem, pattern_key, "invalid official sliding-window pattern", error.GgufConfigMismatch);
+    var it = pv.array.iterator();
+    var theta: ?f32 = null;
+    for (0..c.layers) |i| {
+        const item = (it.next() catch return fail(problem, pattern_key, "invalid pattern entry", error.GgufConfigMismatch)) orelse return fail(problem, pattern_key, "missing pattern entry", error.GgufConfigMismatch);
+        if (item != .boolean or item.boolean == c.is_full[i]) return fail(problem, pattern_key, "pattern disagrees with config", error.GgufConfigMismatch);
+        if (c.is_full[i]) {
+            if (c.rope_theta[i] != 0) return fail(problem, pattern_key, "official full attention must not rotate", error.GgufConfigMismatch);
+        } else {
+            if (c.rope_theta[i] <= 0 or (theta != null and theta.? != c.rope_theta[i])) return fail(problem, pattern_key, "unsupported official sliding RoPE pattern", error.GgufConfigMismatch);
+            theta = c.rope_theta[i];
+        }
+    }
+    const freq = theta orelse return fail(problem, pattern_key, "no sliding layer", error.GgufConfigMismatch);
+    try needFloat(doc, problem, official_arch ++ ".rope.freq_base_swa", freq);
+    try needFloat(doc, problem, official_arch ++ ".rope.freq_base", freq);
+}
+
+pub fn validateOfficial(c: config.Config, doc: *const gguf.Document, problem: *Problem) Error!void {
+    try metadata(official_arch, c, doc, problem);
+    try officialGeometry(c, doc, problem);
     if (c.hidden % q4k.block_values != 0 or c.intermediate % q4k.block_values != 0 or c.qDim() % q4k.block_values != 0)
         return fail(problem, "config.json", "hidden, intermediate and query widths must be multiples of 256", error.TensorShape);
-    const expected = 3 + @as(usize, c.layers) * layer_specs.len;
+    _ = try slot(doc, problem, "token_embd.weight", .q4k, .{ c.hidden, c.vocab });
+    _ = try slot(doc, problem, "output.weight", .q4k, .{ c.hidden, c.vocab });
+    _ = try slot(doc, problem, "output_norm.weight", .norm, .{ c.hidden, 1 });
+    try finiteOfficialNorm(doc, problem, "output_norm.weight");
+    var name_buf: [96]u8 = undefined;
+    for (0..c.layers) |li| {
+        inline for (layer_specs) |spec| {
+            const name = std.fmt.bufPrint(&name_buf, "blk.{d}.{s}.weight", .{ li, spec.gguf }) catch unreachable;
+            _ = try slot(doc, problem, name, spec.class, layerShape(c, spec.field));
+            if (spec.class == .norm) try finiteOfficialNorm(doc, problem, name);
+        }
+        const q = std.fmt.bufPrint(&name_buf, "blk.{d}.attn_q_norm.weight", .{li}) catch unreachable;
+        try uniformF32(doc, problem, q, c.head_dim, c.qk_scale_factor);
+        const k = std.fmt.bufPrint(&name_buf, "blk.{d}.attn_k_norm.weight", .{li}) catch unreachable;
+        try uniformF32(doc, problem, k, c.head_dim, 1.0);
+    }
+    if (doc.tensors.len != 3 + @as(usize, c.layers) * (layer_specs.len + 2))
+        return fail(problem, "", "unexpected or missing tensor in official profile", error.UnexpectedTensor);
+}
+
+/// Checks the GGUF against `c` and returns every tensor's place; nothing is read but norm values.
+pub fn admit(a: std.mem.Allocator, c: config.Config, doc: *const gguf.Document, problem: *Problem) Error!Plan {
+    const architecture = doc.get("general.architecture");
+    const official = architecture != null and architecture.? == .string and std.mem.eql(u8, architecture.?.string, official_arch);
+    if (official) try validateOfficial(c, doc, problem) else try metadata(arch, c, doc, problem);
+    if (c.hidden % q4k.block_values != 0 or c.intermediate % q4k.block_values != 0 or c.qDim() % q4k.block_values != 0)
+        return fail(problem, "config.json", "hidden, intermediate and query widths must be multiples of 256", error.TensorShape);
+    const expected = 3 + @as(usize, c.layers) * (layer_specs.len + @as(usize, if (official) 2 else 0));
     var name_buf: [96]u8 = undefined;
     const layers = try a.alloc(Layer, c.layers);
     errdefer a.free(layers);
@@ -193,9 +282,9 @@ pub fn admit(a: std.mem.Allocator, c: config.Config, doc: *const gguf.Document, 
     }
     const V: u64 = c.vocab;
     const plan: Plan = .{
-        .embed = try slot(doc, problem, "token_embd.weight", .bf16, .{ c.hidden, V }),
+        .embed = try slot(doc, problem, "token_embd.weight", if (official) .q4k else .bf16, .{ c.hidden, V }),
         .final_norm = try slot(doc, problem, "output_norm.weight", .norm, .{ c.hidden, 1 }),
-        .lm_head = try slot(doc, problem, "output.weight", .bf16, .{ c.hidden, V }),
+        .lm_head = try slot(doc, problem, "output.weight", if (official) .q4k else .bf16, .{ c.hidden, V }),
         .layers = layers,
     };
     if (doc.tensors.len != expected) {

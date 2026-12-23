@@ -12,6 +12,7 @@ pub const butterfly = [_]u5{ 16, 8, 4, 2, 1 };
 /// Rows each kernel variant keeps in registers; a variant never changes any row's arithmetic.
 pub const row_blocks = [_]u32{ 1, 4, 8 };
 pub const symbols = [_][]const u8{ "mg_q4k_gemv_bf16_r1", "mg_q4k_gemv_bf16_r4", "mg_q4k_gemv_bf16_r8" };
+pub const symbols_f32 = [_][]const u8{ "mg_q4k_gemv_f32_r1", "mg_q4k_gemv_f32_r4", "mg_q4k_gemv_f32_r8" };
 
 /// The projection arguments; the same layout as `kernels.DenseArgs` and the shader's `DenseArgs`.
 pub const Args = extern struct {
@@ -21,6 +22,28 @@ pub const Args = extern struct {
     x_stride: u32,
     y_stride: u32,
 };
+
+pub const EmbedArgs = extern struct { D: u32, rows: u32, vocab: u32, y_stride: u32, eps: f32 };
+pub fn checkEmbed(a: EmbedArgs, ids_elems: u64, w_bytes: u64, y_elems: u64) Error!void {
+    if (a.D == 0 or a.D % block_values != 0 or a.rows == 0 or a.vocab == 0 or a.y_stride < a.D or !std.math.isFinite(a.eps) or a.eps <= 0) return error.Q4kShape;
+    if (ids_elems < a.rows or w_bytes < @as(u64, a.vocab) * rowBytes(a.D) or y_elems < @as(u64, a.rows - 1) * a.y_stride + a.D) return error.Q4kExtent;
+}
+/// FP64 sum reference for numerical differential tests; no BF16 rounding until output.
+pub fn embedOracle(w: []const u8, ids: []const u32, y: []u16, a: EmbedArgs) !void {
+    try checkEmbed(a, ids.len, w.len, y.len);
+    for (ids[0..a.rows]) |id| if (id >= a.vocab) return error.Q4kToken;
+    const stride: usize = @intCast(rowBytes(a.D));
+    for (ids[0..a.rows], 0..) |id, r| {
+        const row = w[@as(usize, id) * stride ..][0..stride];
+        var ss: f64 = 0;
+        for (0..a.D) |i| {
+            const x: f64 = dequant(row[i / 256 * 144 ..][0..144], i % 256);
+            ss += x * x;
+        }
+        const inv = 1 / @sqrt(ss / @as(f64, @floatFromInt(a.D)) + @as(f64, a.eps));
+        for (0..a.D) |i| y[r * a.y_stride + i] = f32ToBf16(@floatCast(@as(f64, dequant(row[i / 256 * 144 ..][0..144], i % 256)) * inv));
+    }
+}
 
 pub const Error = error{ Q4kShape, Q4kExtent };
 
@@ -125,6 +148,16 @@ pub fn project(w: []const u8, x: []const u16, y: []u16, a: Args) Error!void {
     for (0..a.rows) |r| {
         const xr = x[r * a.x_stride ..][0..a.K];
         for (0..a.N) |n| y[r * a.y_stride + n] = f32ToBf16(dot(w[n * stride ..][0..stride], xr, a.K));
+    }
+}
+
+/// Logits must retain FP32 output, not pass through BF16 rounding.
+pub fn projectF32(w: []const u8, x: []const u16, y: []f32, a: Args) Error!void {
+    try check(a, w.len, x.len, y.len);
+    const stride: usize = @intCast(rowBytes(a.K));
+    for (0..a.rows) |r| {
+        const xr = x[r * a.x_stride ..][0..a.K];
+        for (0..a.N) |n| y[r * a.y_stride + n] = dot(w[n * stride ..][0..stride], xr, a.K);
     }
 }
 

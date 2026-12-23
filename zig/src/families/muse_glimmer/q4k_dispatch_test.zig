@@ -127,7 +127,8 @@ test "q4k shader: exact-order pragmas, launch shape, symbols and the oracle's bu
     inline for (q4k.symbols, q4k.row_blocks) |sym, rb| {
         at = try after(source, at, std.fmt.comptimePrint("[[host_name(\"{s}\")]] kernel void mg_q4k_gemv<bfloat, {d}>", .{ sym, rb }));
     }
-    for ([_][]const u8{ "fma(", "simd_sum", "dot(", "fast::", "precise::" }) |banned| try t.expect(std.mem.indexOf(u8, source, banned) == null);
+    const projection_source = source[0..try after(source, 0, "// Quantized input embedding:")];
+    for ([_][]const u8{ "fma(", "simd_sum", "dot(", "fast::", "precise::" }) |banned| try t.expect(std.mem.indexOf(u8, projection_source, banned) == null);
     _ = try after(common, 0, "struct DenseArgs {\n  uint K;\n  uint N;\n  uint rows;\n  uint x_stride;\n  uint y_stride;\n};");
     try t.expectEqual(@as(usize, 20), @sizeOf(q4k.Args));
     const glimmer = try after(lists, 0, "pub const muse_glimmer_kernels = [_][]const u8{");
@@ -191,4 +192,45 @@ test "q4k parity: the live fixture weight belongs to the dispatching kernels" {
     try t.expect(w.q4k == &k);
     try t.expect(k.refusal(buf(1, 3 * 1024), w, buf(3, 3 * 20), a) == null);
     try t.expect(other.refusal(buf(1, 3 * 1024), w, buf(3, 3 * 20), a) != null);
+}
+
+test "Q4_K FP32 logits select float kernel variants and check four-byte output bounds" {
+    var log: std.ArrayList(mtl.Call) = .empty;
+    defer log.deinit(t.allocator);
+    var k = try kernels();
+    defer k.deinit();
+    for ([_]u32{ 1, 3, 9 }, q4k.symbols_f32) |rows, sym| {
+        log.clearRetainingCapacity();
+        const args: q4k.Args = .{ .K = 256, .N = 6, .rows = rows, .x_stride = 256, .y_stride = 8 };
+        const byte_len = (rows - 1) * 8 * 4 + 6 * 4;
+        const x = buf(1, rows * 256 * 2);
+        const w = weight(&k, 2, 6 * 144);
+        var y = buf(3, byte_len);
+        try t.expect(k.refusalTyped(x, w, y, args, true) == null);
+        try t.expect(k.refusalTyped(x, w, buf(3, byte_len - 1), args, true) != null);
+        y.off = 2;
+        try t.expect(k.refusalTyped(x, w, y, args, true) != null);
+        k.projectF32(.{ .calls = &log }, x, w, buf(3, byte_len), args);
+        try expectProject(log.items, sym, 1, 2, 3, args);
+    }
+}
+
+test "Q4_K embedding dispatch checks vocab extent, token buffer, stride and output bounds" {
+    var k = try kernels();
+    defer k.deinit();
+    var log: std.ArrayList(mtl.Call) = .empty;
+    defer log.deinit(t.allocator);
+    const a: q4k.EmbedArgs = .{ .D = 256, .rows = 3, .vocab = 5, .y_stride = 260, .eps = 1e-6 };
+    const w = weight(&k, 2, 5 * 144);
+    const ids = buf(1, 3 * 4);
+    const bytes = (2 * 260 + 256) * 2;
+    const y = buf(3, bytes);
+    try t.expect(k.embedRefusal(ids, w, y, a) == null);
+    try t.expect(k.embedRefusal(buf(1, 11), w, y, a) != null);
+    try t.expect(k.embedRefusal(ids, weight(&k, 2, 5 * 144 - 1), y, a) != null);
+    try t.expect(k.embedRefusal(ids, w, buf(3, bytes - 1), a) != null);
+    k.embed(.{ .calls = &log }, ids, w, y, a);
+    try t.expectEqualStrings("mg_q4k_embed_rms_norm", log.items[0].pipeline);
+    try t.expectEqual(@as(usize, 3), log.items[5].dispatch.groups.width);
+    try t.expectEqual(@as(usize, 256), log.items[5].dispatch.threads.width);
 }

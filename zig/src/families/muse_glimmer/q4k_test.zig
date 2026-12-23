@@ -149,3 +149,49 @@ test "q4k bf16: output rounding is nearest-even and NaN stays quiet" {
     try t.expectEqual(@as(u16, 0x7FC0), q4k.f32ToBf16(@bitCast(@as(u32, 0x7F800001))));
     try t.expectEqual(@as(u16, 0x7F80), q4k.f32ToBf16(std.math.inf(f32)));
 }
+
+test "Q4_K FP32 logits retain unrounded dot values and strided output sentinels" {
+    var prng = std.Random.DefaultPrng.init(0x7f12);
+    const K = 512;
+    const N = 7;
+    const rows = 9;
+    const xs = K + 8;
+    const ys = N + 3;
+    var w: [N * K / 256 * 144]u8 = undefined;
+    var x: [rows * xs]u16 = undefined;
+    var y: [rows * ys]f32 = @splat(@bitCast(@as(u32, 0x7fc01234)));
+    fixture.fillBlocks(prng.random(), &w);
+    fixture.fillActs(prng.random(), &x);
+    const a: q4k.Args = .{ .K = K, .N = N, .rows = rows, .x_stride = xs, .y_stride = ys };
+    try q4k.projectF32(&w, &x, &y, a);
+    var differs: usize = 0;
+    for (0..rows) |r| for (0..ys) |n| {
+        const got: u32 = @bitCast(y[r * ys + n]);
+        if (n >= N) {
+            try t.expectEqual(@as(u32, 0x7fc01234), got);
+            continue;
+        }
+        const want = spelled(w[n * K / 256 * 144 ..][0 .. K / 256 * 144], x[r * xs ..][0..K], K);
+        try t.expectEqual(@as(u32, @bitCast(want)), got);
+        differs += @intFromBool(q4k.bf16ToF32(q4k.f32ToBf16(want)) != want);
+    };
+    try t.expect(differs > 0);
+    try t.expectError(error.Q4kExtent, q4k.projectF32(&w, &x, y[0 .. (rows - 1) * ys + N - 1], a));
+}
+
+test "Q4_K embedding FP32 gather/norm proves token and extent checks before writes" {
+    var prng = std.Random.DefaultPrng.init(0x931a);
+    const D = 256;
+    const rows = 3;
+    const stride = D + 4;
+    var w: [4 * 144]u8 = undefined;
+    fixture.fillBlocks(prng.random(), &w);
+    var y: [rows * stride]u16 = @splat(0x7fbf);
+    const a: q4k.EmbedArgs = .{ .D = D, .rows = rows, .vocab = 4, .y_stride = stride, .eps = 1e-6 };
+    try t.expectError(error.Q4kToken, q4k.embedOracle(&w, &.{ 1, 4, 1 }, &y, a));
+    for (y) |v| try t.expectEqual(@as(u16, 0x7fbf), v);
+    try t.expectError(error.Q4kExtent, q4k.embedOracle(w[0 .. w.len - 1], &.{ 1, 2, 1 }, &y, a));
+    try q4k.embedOracle(&w, &.{ 1, 2, 1 }, &y, a);
+    try t.expectEqualSlices(u16, y[0..D], y[2 * stride ..][0..D]);
+    for (0..rows) |r| for (y[r * stride + D ..][0..4]) |v| try t.expectEqual(@as(u16, 0x7fbf), v);
+}

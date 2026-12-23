@@ -1,0 +1,86 @@
+--- Host (exit 0) ---
+Build Summary: 11/11 steps succeeded; 82/82 tests passed
+test-muse-glimmer-q4k-host success
++- run test 41 pass (41 total) 317ms MaxRSS:5M
+|  +- compile test debug native success 1s MaxRSS:348M
+|     +- run exe test-allocator-runner-source (test_runner.zig) success 182ms
+|     |  +- compile exe test-allocator-runner-source debug native success 1s MaxRSS:256M
+|     |     +- options success
+|     +- WriteFile q4k-core-bridge.zig success
+|     +- options (reused)
+|     +- options success
++- run test 41 pass (41 total) 149ms MaxRSS:4M
+   +- compile test safe native success 8s MaxRSS:481M
+      +- run exe test-allocator-runner-source (test_runner.zig) (+1 more reused dependencies)
+      +- WriteFile q4k-core-bridge.zig cached
+      +- options (reused)
+      +- options (reused)
+
+--- Focused compile-only (exit 0) ---
+Build Summary: 26/26 steps succeeded
+compile-muse-glimmer-official-q4k-metal success
++- compile test fast native success 7s MaxRSS:817M
+   +- run exe test-allocator-runner-source (test_runner.zig) cached
+   |  +- compile exe test-allocator-runner-source debug native cached 41ms MaxRSS:32M
+   |     +- options cached
+   +- WriteFile muse_glimmer.metallib success
+   |  +- run xcrun (muse_glimmer.metallib) success 63ms
+   |     +- run xcrun (mg_mg_dense.air) success 263ms
+   |     +- run xcrun (mg_mg_dense_fused.air) success 201ms
+   |     +- run xcrun (mg_mg_q4k.air) success 48ms
+   |     +- run xcrun (mg_mg_ops.air) success 47ms
+   |     +- run xcrun (mg_mg_attn.air) success 203ms
+   |     +- run xcrun (mg_mg_attn_nax.air) success 198ms
+   |     +- run xcrun (mg_mg_dflash2.air) success 49ms
+   |     +- run xcrun (mg_mg_dflash2_attn_nax.air) success 192ms
+   |     +- run xcrun (mg_mg_dflash2_q8.air) success 172ms
+   |     +- run xcrun (mg_mg_vision.air) success 40ms
+   |     +- run xcrun (mg_mg_exl3_fuse.air) success 43ms
+   +- options (reused)
+   +- options cached
+   +- WriteFile draft_ids.txt success
+   +- WriteFile dsv41_contract.zig success
+   +- WriteFile xsum.metal success
+   +- WriteFile nemotron_packed.metallib success
+   |  +- run xcrun (nemotron_packed.metallib) success 425ms
+   |     +- run xcrun (coop_packed.air) success 966ms
+   +- WriteFile exl3_format_shim.zig success
+
+--- Focused device (exit 0) ---
+test-muse-glimmer-official-q4k-metal
++- run test w
+FP32 Q4_K parity: .{ .cases = 50, .outputs = 28224, .mismatches = 0, .strays = 0 }
+Q4_K embedding tested 43008 values; worst BF16 ULP 0
+Q4_K quantized globals decode/verify: .{ .logits = 320, .nonfinite = 0, .mismatches = 0 }
+Official GGUF integrated layout: .{ .legacy = .{ .logits = 320, .nonfinite = 0, .mismatches = 0 }, .official = .{ .logits = 320, .nonfinite = 0, .mismatches = 0 }, .cross_layout = .{ .logits = 320, .nonfinite = 0, .mismatches = 0 }, .wrong_norm = .{ .logits = 320, .nonfinite = 0, .mismatches = 320 }, .wrong_rope = .{ .logits = 320, .nonfinite = 0, .mismatches = 192 } }
+failed command: ./.zig-cache/o/4b2c3385a5c3acf7662776a4e1da424c/test --cache-dir=./.zig-cache --seed=0x462dbac3 --listen=-
+
+Build Summary: 27/27 steps succeeded; 7/7 tests passed
+test-muse-glimmer-official-q4k-metal success
++- run test 7 pass (7 total) 500ms MaxRSS:32M
+   +- compile test fast native cached 104ms MaxRSS:33M
+      +- run exe test-allocator-runner-source (test_runner.zig) cached
+      |  +- compile exe test-allocator-runner-source debug native cached 48ms MaxRSS:32M
+      |     +- options cached
+      +- WriteFile muse_glimmer.metallib cached
+      |  +- run xcrun (muse_glimmer.metallib) cached
+      |     +- run xcrun (mg_mg_dense.air) cached
+      |     +- run xcrun (mg_mg_dense_fused.air) cached
+      |     +- run xcrun (mg_mg_q4k.air) cached
+      |     +- run xcrun (mg_mg_ops.air) cached
+      |     +- run xcrun (mg_mg_attn.air) cached
+      |     +- run xcrun (mg_mg_attn_nax.air) cached
+      |     +- run xcrun (mg_mg_dflash2.air) cached
+      |     +- run xcrun (mg_mg_dflash2_attn_nax.air) cached
+      |     +- run xcrun (mg_mg_dflash2_q8.air) cached
+      |     +- run xcrun (mg_mg_vision.air) cached
+      |     +- run xcrun (mg_mg_exl3_fuse.air) cached
+      +- options (reused)
+      +- options cached
+      +- WriteFile draft_ids.txt cached
+      +- WriteFile dsv41_contract.zig cached
+      +- WriteFile xsum.metal cached
+      +- WriteFile nemotron_packed.metallib cached
+      |  +- run xcrun (nemotron_packed.metallib) cached
+      |     +- run xcrun (coop_packed.air) cached
+      +- WriteFile exl3_format_shim.zig cached

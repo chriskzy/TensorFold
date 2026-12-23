@@ -71,7 +71,9 @@ pub fn encode(
     const sm_scale = c.smScale();
 
     // 1. Embedding lookup + weightless RMSNorm -> sc.h
-    k.embedRmsNorm(e, sc.ref("ids"), m.embed, sc.ref("h"), .{
+    if (m.embed.q4k) |q| {
+        q.embed(e, sc.ref("ids"), m.embed, sc.ref("h"), .{ .D = H, .rows = rows, .vocab = c.vocab, .y_stride = H, .eps = c.rms_norm_eps });
+    } else k.embedRmsNorm(e, sc.ref("ids"), m.embed, sc.ref("h"), .{
         .D = H,
         .rows = rows,
         .x_stride = H,
@@ -112,13 +114,8 @@ pub fn encode(
     }
 
     // 2. Transformer layers: layer 0 pre-norm (subsequent layers fuse post_norm_add + next pre_norm).
-    k.rmsNormGemma(e, sc.ref("h"), m.layers[0].input_norm, sc.ref("x"), .{
-        .D = H,
-        .rows = rows,
-        .x_stride = H,
-        .y_stride = H,
-        .eps = c.rms_norm_eps,
-    });
+    const pre_args: kernels.NormArgs = .{ .D = H, .rows = rows, .x_stride = H, .y_stride = H, .eps = c.rms_norm_eps };
+    if (m.gguf_official_layout) k.rmsNormPlain(e, sc.ref("h"), m.layers[0].input_norm, sc.ref("x"), pre_args) else k.rmsNormGemma(e, sc.ref("h"), m.layers[0].input_norm, sc.ref("x"), pre_args);
     sync(e);
 
     const dummy_tap = sc.ref("h");
@@ -160,6 +157,7 @@ pub fn encode(
             .eps = c.rms_norm_eps,
             .qk_scale = c.qk_scale_factor,
             .theta = c.rope_theta[li],
+            .interleaved = @intFromBool(m.gguf_official_layout),
         });
         sync(e);
 
@@ -258,7 +256,8 @@ pub fn encode(
             .pre_eps = c.rms_norm_eps,
             .ntaps = 0,
             .tap_idx = 0xffffffff,
-            .pre_is_gemma = 1,
+            .pre_is_gemma = @intFromBool(!m.gguf_official_layout),
+            .post_weight_offset = if (m.gguf_official_layout) 0.0 else 1.0,
         });
         sync(e);
 
@@ -300,7 +299,8 @@ pub fn encode(
                 .pre_eps = c.rms_norm_eps,
                 .ntaps = ntaps,
                 .tap_idx = tap_idx,
-                .pre_is_gemma = 1,
+                .pre_is_gemma = @intFromBool(!m.gguf_official_layout),
+                .post_weight_offset = if (m.gguf_official_layout) 0.0 else 1.0,
             });
             sync(e);
         } else if (opt.logits_rows == rows) {
@@ -315,6 +315,7 @@ pub fn encode(
                 .ntaps = ntaps,
                 .tap_idx = tap_idx,
                 .pre_is_gemma = 0,
+                .post_weight_offset = if (m.gguf_official_layout) 0.0 else 1.0,
             });
             sync(e);
         } else {
@@ -324,6 +325,7 @@ pub fn encode(
                 .x_stride = H,
                 .y_stride = H,
                 .eps = c.post_norm_eps,
+                .post_weight_offset = if (m.gguf_official_layout) 0.0 else 1.0,
             });
             sync(e);
             if (opt.drafter) |dr| {
