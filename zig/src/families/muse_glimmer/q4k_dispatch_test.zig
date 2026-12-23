@@ -192,3 +192,24 @@ test "q4k parity: the live fixture weight belongs to the dispatching kernels" {
     try t.expect(k.refusal(buf(1, 3 * 1024), w, buf(3, 3 * 20), a) == null);
     try t.expect(other.refusal(buf(1, 3 * 1024), w, buf(3, 3 * 20), a) != null);
 }
+
+test "Q4_K FP32 logits select float kernel variants and check four-byte output bounds" {
+    var log: std.ArrayList(mtl.Call) = .empty;
+    defer log.deinit(t.allocator);
+    var k = try kernels();
+    defer k.deinit();
+    for ([_]u32{ 1, 3, 9 }, q4k.symbols_f32) |rows, sym| {
+        log.clearRetainingCapacity();
+        const args: q4k.Args = .{ .K = 256, .N = 6, .rows = rows, .x_stride = 256, .y_stride = 8 };
+        const byte_len = (rows - 1) * 8 * 4 + 6 * 4;
+        const x = buf(1, rows * 256 * 2);
+        const w = weight(&k, 2, 6 * 144);
+        var y = buf(3, byte_len);
+        try t.expect(k.refusalTyped(x, w, y, args, true) == null);
+        try t.expect(k.refusalTyped(x, w, buf(3, byte_len - 1), args, true) != null);
+        y.off = 2;
+        try t.expect(k.refusalTyped(x, w, y, args, true) != null);
+        k.projectF32(.{ .calls = &log }, x, w, buf(3, byte_len), args);
+        try expectProject(log.items, sym, 1, 2, 3, args);
+    }
+}

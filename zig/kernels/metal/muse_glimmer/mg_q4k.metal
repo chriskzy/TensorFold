@@ -66,3 +66,7 @@ template <typename OutT, int RB>
 template [[host_name("mg_q4k_gemv_bf16_r1")]] kernel void mg_q4k_gemv<bfloat, 1>(device const bfloat*, device const uchar*, device bfloat*, constant DenseArgs&, uint, uint, uint);
 template [[host_name("mg_q4k_gemv_bf16_r4")]] kernel void mg_q4k_gemv<bfloat, 4>(device const bfloat*, device const uchar*, device bfloat*, constant DenseArgs&, uint, uint, uint);
 template [[host_name("mg_q4k_gemv_bf16_r8")]] kernel void mg_q4k_gemv<bfloat, 8>(device const bfloat*, device const uchar*, device bfloat*, constant DenseArgs&, uint, uint, uint);
+
+template [[host_name("mg_q4k_gemv_f32_r1")]] kernel void mg_q4k_gemv<float, 1>(device const bfloat*, device const uchar*, device float*, constant DenseArgs&, uint, uint, uint);
+template [[host_name("mg_q4k_gemv_f32_r4")]] kernel void mg_q4k_gemv<float, 4>(device const bfloat*, device const uchar*, device float*, constant DenseArgs&, uint, uint, uint);
+template [[host_name("mg_q4k_gemv_f32_r8")]] kernel void mg_q4k_gemv<float, 8>(device const bfloat*, device const uchar*, device float*, constant DenseArgs&, uint, uint, uint);

@@ -88,6 +88,59 @@ pub fn run(a: std.mem.Allocator, dev: mtl.Device, queue: mtl.Queue, k: *const qk
     return rep;
 }
 
+/// FP32 logits parity: compare all bits and verify no writes to row padding.
+pub const F32Report = struct { cases: u32 = 0, outputs: u64 = 0, mismatches: u64 = 0, strays: u64 = 0 };
+pub fn runF32(a: std.mem.Allocator, dev: mtl.Device, queue: mtl.Queue, k: *const qk.Kernels) !F32Report {
+    var rep: F32Report = .{};
+    var prng = std.Random.DefaultPrng.init(0x6c1a_4e);
+    const opts = mtl.ResourceOptions.shared;
+    const sent: u32 = 0x7fc01234;
+    for (kernel_shapes) |sh| {
+        const K = sh[0];
+        const N = sh[1];
+        const xs = K + 32;
+        const ys = N + 3;
+        const w_len: usize = @intCast(N * q4k.rowBytes(K));
+        const wb = try dev.buffer(w_len, opts);
+        defer wb.deinit();
+        const xb = try dev.buffer(max_rows * xs * 2, opts);
+        defer xb.deinit();
+        const yb = try dev.buffer(max_rows * ys * 4, opts);
+        defer yb.deinit();
+        const w = wb.contents()[0..w_len];
+        const x = xb.slice(u16, max_rows * xs);
+        fixture.fillBlocks(prng.random(), w);
+        fixture.fillActs(prng.random(), x);
+        const want = try a.alloc(f32, max_rows * ys);
+        defer a.free(want);
+        for (row_counts) |rows| {
+            const args: q4k.Args = .{ .K = K, .N = N, .rows = rows, .x_stride = xs, .y_stride = ys };
+            const y = yb.slice(f32, max_rows * ys);
+            @memset(y, @bitCast(sent));
+            @memset(want, @bitCast(sent));
+            try q4k.projectF32(w, x[0 .. (rows - 1) * xs + K], want[0 .. (rows - 1) * ys + N], args);
+            const cb = queue.commandBuffer();
+            const e = cb.compute(.serial);
+            k.projectF32(e, .{ .buf = xb }, weight(k, wb), .{ .buf = yb }, args);
+            e.end();
+            cb.commit();
+            cb.wait();
+            if (cb.failure() != null) return error.MuseGlimmerGpuFailed;
+            rep.cases += 1;
+            for (y, want, 0..) |got, expected, i| {
+                const bits: u32 = @bitCast(got);
+                if (i / ys >= rows or i % ys >= N) {
+                    rep.strays += @intFromBool(bits != sent);
+                } else {
+                    rep.outputs += 1;
+                    rep.mismatches += @intFromBool(bits != @as(u32, @bitCast(expected)));
+                }
+            }
+        }
+    }
+    return rep;
+}
+
 pub const Verify = struct { logits: u32 = 0, nonfinite: u32 = 0, mismatches: u32 = 0 };
 
 fn tiny() config.Config {

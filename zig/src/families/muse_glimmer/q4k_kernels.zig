@@ -8,6 +8,7 @@ pub const Args = q4k.Args;
 
 pub const Kernels = struct {
     pipes: [q4k.symbols.len]mtl.Pipeline,
+    pipes_f32: [q4k.symbols_f32.len]mtl.Pipeline,
 
     pub fn init(dev: mtl.Device, lib: mtl.Library) !Kernels {
         var k: Kernels = undefined;
@@ -18,18 +19,32 @@ pub const Kernels = struct {
             made += 1;
             if (p.maxThreads() < q4k.threads) return error.Q4kThreadgroupTooSmall;
         }
+        var made_f32: usize = 0;
+        errdefer for (k.pipes_f32[0..made_f32]) |p| p.deinit();
+        for (&k.pipes_f32, q4k.symbols_f32) |*p, name| {
+            p.* = try mtl.Pipeline.init(dev, lib, name, false);
+            made_f32 += 1;
+            if (p.maxThreads() < q4k.threads) return error.Q4kThreadgroupTooSmall;
+        }
         return k;
     }
 
     pub fn deinit(k: *Kernels) void {
         for (k.pipes) |p| p.deinit();
+        for (k.pipes_f32) |p| p.deinit();
     }
 
     /// `y = x W^T` in BF16 with the canonical FP32 order; a launch that would leave a buffer panics.
     pub fn project(k: *const Kernels, e: mtl.ComputeEncoder, x: Ref, w: Ref, y: Ref, a: Args) void {
-        if (k.refusal(x, w, y, a)) |why| std.debug.panic("Q4_K projection refused: {s}", .{why});
+        k.projectTyped(e, x, w, y, a, false);
+    }
+    pub fn projectF32(k: *const Kernels, e: mtl.ComputeEncoder, x: Ref, w: Ref, y: Ref, a: Args) void {
+        k.projectTyped(e, x, w, y, a, true);
+    }
+    fn projectTyped(k: *const Kernels, e: mtl.ComputeEncoder, x: Ref, w: Ref, y: Ref, a: Args, f32_out: bool) void {
+        if (k.refusalTyped(x, w, y, a, f32_out)) |why| std.debug.panic("Q4_K projection refused: {s}", .{why});
         const l = q4k.launch(a);
-        e.setPipeline(k.pipes[l.variant]);
+        e.setPipeline(if (f32_out) k.pipes_f32[l.variant] else k.pipes[l.variant]);
         e.setBuffer(x.buf, x.off, 0);
         e.setBuffer(w.buf, w.off, 1);
         e.setBuffer(y.buf, y.off, 2);
@@ -39,15 +54,17 @@ pub const Kernels = struct {
 
     /// Why a launch would be unsafe, or null: a weight these kernels do not own, or a read or write past a buffer.
     pub fn refusal(k: *const Kernels, x: Ref, w: Ref, y: Ref, a: Args) ?[]const u8 {
+        return k.refusalTyped(x, w, y, a, false);
+    }
+    pub fn refusalTyped(k: *const Kernels, x: Ref, w: Ref, y: Ref, a: Args, f32_out: bool) ?[]const u8 {
         if (w.q4k != k) return "the weight is not a Q4_K reference of these kernels";
-        q4k.check(a, room(w, 1), room(x, 2), room(y, 2)) catch |err| return @errorName(err);
+        q4k.check(a, room(w, 1), room(x, 2), room(y, if (f32_out) 4 else 2)) catch |err| return @errorName(err);
         return null;
     }
 
-    /// The `Kernels.dense` hook; Q4_K never writes the FP32 logits, so an FP32 output is refused.
+    /// Dense hook: logits use a distinct, four-byte-output checked kernel.
     pub fn dense(k: *const Kernels, e: mtl.ComputeEncoder, x: Ref, w: Ref, y: Ref, f32_out: bool, a: anytype) void {
-        if (f32_out) std.debug.panic("Q4_K projection refused: FP32 output", .{});
-        k.project(e, x, w, y, .{ .K = a.K, .N = a.N, .rows = a.rows, .x_stride = a.x_stride, .y_stride = a.y_stride });
+        k.projectTyped(e, x, w, y, .{ .K = a.K, .N = a.N, .rows = a.rows, .x_stride = a.x_stride, .y_stride = a.y_stride }, f32_out);
     }
 
     /// The four attention inputs read `x` only, so they need no barrier between them.

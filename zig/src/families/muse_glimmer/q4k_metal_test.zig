@@ -53,3 +53,17 @@ test "Q4_K Metal: a Q4_K model's token-by-token decode equals its five-row verif
     try t.expectEqual(@as(u32, 0), r.mismatches);
     try t.expectEqual(@as(u32, 5 * 64), r.logits);
 }
+
+test "Q4_K FP32 logits: every GPU variant equals host FP32 oracle bit for bit" {
+    const pool = mtl.objc.Pool.push();
+    defer pool.pop();
+    const g = try Gpu.init();
+    defer g.deinit();
+    var k = try mg.q4k_kernels.Kernels.init(g.dev, g.lib);
+    defer k.deinit();
+    const rep = try mg.q4k_parity.runF32(t.allocator, g.dev, g.q, &k);
+    std.debug.print("FP32 Q4_K parity: {any}\n", .{rep});
+    try t.expectEqual(@as(u32, 50), rep.cases);
+    try t.expectEqual(@as(u64, 0), rep.mismatches);
+    try t.expectEqual(@as(u64, 0), rep.strays);
+}

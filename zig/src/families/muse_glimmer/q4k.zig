@@ -12,6 +12,7 @@ pub const butterfly = [_]u5{ 16, 8, 4, 2, 1 };
 /// Rows each kernel variant keeps in registers; a variant never changes any row's arithmetic.
 pub const row_blocks = [_]u32{ 1, 4, 8 };
 pub const symbols = [_][]const u8{ "mg_q4k_gemv_bf16_r1", "mg_q4k_gemv_bf16_r4", "mg_q4k_gemv_bf16_r8" };
+pub const symbols_f32 = [_][]const u8{ "mg_q4k_gemv_f32_r1", "mg_q4k_gemv_f32_r4", "mg_q4k_gemv_f32_r8" };
 
 /// The projection arguments; the same layout as `kernels.DenseArgs` and the shader's `DenseArgs`.
 pub const Args = extern struct {
@@ -125,6 +126,16 @@ pub fn project(w: []const u8, x: []const u16, y: []u16, a: Args) Error!void {
     for (0..a.rows) |r| {
         const xr = x[r * a.x_stride ..][0..a.K];
         for (0..a.N) |n| y[r * a.y_stride + n] = f32ToBf16(dot(w[n * stride ..][0..stride], xr, a.K));
+    }
+}
+
+/// Logits must retain FP32 output, not pass through BF16 rounding.
+pub fn projectF32(w: []const u8, x: []const u16, y: []f32, a: Args) Error!void {
+    try check(a, w.len, x.len, y.len);
+    const stride: usize = @intCast(rowBytes(a.K));
+    for (0..a.rows) |r| {
+        const xr = x[r * a.x_stride ..][0..a.K];
+        for (0..a.N) |n| y[r * a.y_stride + n] = dot(w[n * stride ..][0..stride], xr, a.K);
     }
 }
 
