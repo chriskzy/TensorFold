@@ -43,6 +43,13 @@ pub fn hostTests(b: *std.Build, family: *std.Build.Step) void {
     mg_host.dependOn(&mg_ref.step);
     mg_host.dependOn(&mg_ctl.step);
     mg_host.dependOn(&mg_gate.step);
+    const mg_select = b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("zig/tests/contract/metal_selection.zig"),
+        .target = b.graph.host,
+        .optimize = .debug,
+    }) }));
+    mg_host.dependOn(&mg_select.step);
+    step.dependOn(&mg_select.step);
     step.dependOn(&mg_ref.step);
     step.dependOn(&mg_ctl.step);
     @import("clef_cuda_contract.zig").hostTest(b, step);

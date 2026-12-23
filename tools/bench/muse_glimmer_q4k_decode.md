@@ -79,9 +79,13 @@ The [raw selective device receipt](results/muse_glimmer_q4k_contract_m4max.txt)
 has exit 0: 2 kernels pass, 0 fail, 0 known findings, 10 controls red as
 planted, 0 missed, 0 limit problems. A first sandboxed invocation skipped
 because it had no Metal device; the receipt is from the native invocation.
-The direct independent host fixture passed 17/17 tests. The named combined
-host gate (reference, source controls and declared launch negative control)
-is still pending a fresh run. The reported gate durations are correctness
+The direct independent host fixture passed 17/17 tests. The named combined host gate passed 40/40 (17 reference/import tests,
+2 source-control tests, 21 filtered launch/import tests). A follow-up adds
+one exact inventory test: missing/extra controls or kernels and empty
+selection must be rejected. That test passed; the other three suites were
+cache hits. See the [host receipt](results/muse_glimmer_q4k_contract_host.txt)
+(41 tests across the two invocations). The follow-up adds only tests and
+their build dependencies, not executable behavior. The reported gate durations are correctness
 runner durations, not performance benchmarks. Offline Gate 5 compiler
 qualification, full suite, real-checkpoint token identity and served-model
 throughput are not established by this selective test.
