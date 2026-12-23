@@ -1,0 +1,46 @@
+tf-kernel-contract on Apple M4 Max (applegpu_g16, tensor units false), seed 0x6b63
+UNSUPPORTED metal moss image: the family runs on tensor units (M5) alone; its kernels unchecked here
+UNSUPPORTED metal moss image decoder: the family runs on the M5 alone; its kernels unchecked here
+UNSUPPORTED metal idol: the family runs on tensor units (M5) alone; its kernels unchecked here
+UNSUPPORTED metal idol decoder: the family runs on tensor units (M5) alone; its kernels unchecked here
+UNSUPPORTED metal idol dino: the encoder runs on tensor units (M5) alone; its kernels unchecked here
+PASS nonfinite muse_glimmer q4k mg_q4k_decode_bf16_p2: 68 non-finite and 17 finite outputs match the float64 classes
+PASS repeat muse_glimmer q4k mg_q4k_decode_bf16_p2: five runs byte-identical (34 bytes), inputs and guards untouched, no overlap
+PASS shapes muse_glimmer q4k mg_q4k_decode_bf16_p2: 10 shapes bit-equal to the kernel it replaces (worst 0.000 of the bound), 0 edges refused by the kernel
+PASS sums muse_glimmer q4k mg_q4k_decode_bf16_p2: exact sums at k 6656, where fp16 sums would miss by infx and bf16 by 256x
+FAIL nonfinite muse_glimmer q4k mg_q4k_decode_bf16_p2 control: flush nonfinite: 68 of 85 outputs differ in class; first at 0: finite where float64 gives nan
+CONTROL muse_glimmer q4k mg_q4k_decode_bf16_p2 control: flush nonfinite: red at nonfinite, as planted
+FAIL repeat muse_glimmer q4k mg_q4k_decode_bf16_p2 control: write past output: a run wrote outside its outputs
+CONTROL muse_glimmer q4k mg_q4k_decode_bf16_p2 control: write past output: red at repeat, as planted
+FAIL shapes muse_glimmer q4k mg_q4k_decode_bf16_p2 control: drop partial column: at 1x17x256 its bytes differ from mg_q4k_gemv_bf16_r1's from byte 32
+CONTROL muse_glimmer q4k mg_q4k_decode_bf16_p2 control: drop partial column: red at shapes, as planted
+FAIL shapes muse_glimmer q4k mg_q4k_decode_bf16_p2 control: ascending XOR: at 1x19x256 its bytes differ from mg_q4k_gemv_bf16_r1's from byte 0
+CONTROL muse_glimmer q4k mg_q4k_decode_bf16_p2 control: ascending XOR: red at shapes, as planted
+FAIL sums muse_glimmer q4k mg_q4k_decode_bf16_p2 control: half accumulators: infx over its exact-sum bound at k 6656: not fp32 sums (fp16 would miss infx, bf16 256x)
+CONTROL muse_glimmer q4k mg_q4k_decode_bf16_p2 control: half accumulators: red at sums, as planted
+PASS nonfinite muse_glimmer q4k mg_q4k_decode_bf16_p4: 68 non-finite and 17 finite outputs match the float64 classes
+PASS repeat muse_glimmer q4k mg_q4k_decode_bf16_p4: five runs byte-identical (34 bytes), inputs and guards untouched, no overlap
+PASS shapes muse_glimmer q4k mg_q4k_decode_bf16_p4: 11 shapes bit-equal to the kernel it replaces (worst 0.000 of the bound), 0 edges refused by the kernel
+PASS sums muse_glimmer q4k mg_q4k_decode_bf16_p4: exact sums at k 19968, where fp16 sums would miss by infx and bf16 by 256x
+FAIL nonfinite muse_glimmer q4k mg_q4k_decode_bf16_p4 control: flush nonfinite: 68 of 85 outputs differ in class; first at 0: finite where float64 gives nan
+CONTROL muse_glimmer q4k mg_q4k_decode_bf16_p4 control: flush nonfinite: red at nonfinite, as planted
+FAIL repeat muse_glimmer q4k mg_q4k_decode_bf16_p4 control: write past output: a run wrote outside its outputs
+CONTROL muse_glimmer q4k mg_q4k_decode_bf16_p4 control: write past output: red at repeat, as planted
+FAIL shapes muse_glimmer q4k mg_q4k_decode_bf16_p4 control: drop partial column: at 1x17x256 its bytes differ from mg_q4k_gemv_bf16_r1's from byte 32
+CONTROL muse_glimmer q4k mg_q4k_decode_bf16_p4 control: drop partial column: red at shapes, as planted
+FAIL shapes muse_glimmer q4k mg_q4k_decode_bf16_p4 control: ascending XOR: at 1x19x256 its bytes differ from mg_q4k_gemv_bf16_r1's from byte 2
+CONTROL muse_glimmer q4k mg_q4k_decode_bf16_p4 control: ascending XOR: red at shapes, as planted
+FAIL sums muse_glimmer q4k mg_q4k_decode_bf16_p4 control: half accumulators: infx over its exact-sum bound at k 19968: not fp32 sums (fp16 would miss infx, bf16 256x)
+CONTROL muse_glimmer q4k mg_q4k_decode_bf16_p4 control: half accumulators: red at sums, as planted
+PASS row invariance dsv41 fused : kv at 1, 7 and 11 rows a launch (0 launches) byte-equal to one launch, 0 differ
+PASS row invariance dsv41 fused : joinpost at 1, 7 and 11 rows a launch (0 launches) byte-equal, 0 differ
+PASS limits: 3 selected registered Metal launches against M1-M5, 0 problems
+PASS limits here muse_glimmer q4k mg_q4k_gemv_bf16_r1: 128 threads launched, the pipeline takes 128; 0 threadgroup bytes and 0 set (declared at most 0, the GPU's most 32768)
+PASS limits here muse_glimmer q4k mg_q4k_decode_bf16_p2: 128 threads launched, the pipeline takes 128; 0 threadgroup bytes and 0 set (declared at most 0, the GPU's most 32768)
+PASS limits here muse_glimmer q4k mg_q4k_decode_bf16_p4: 128 threads launched, the pipeline takes 128; 0 threadgroup bytes and 0 set (declared at most 0, the GPU's most 32768)
+PASS limits here control: row projection q4 g64 at 1024 threads tf_row_projection_q4_f32: 1024 threads launched, the pipeline takes 1024; 0 threadgroup bytes and 0 set (declared at most 0, the GPU's most 32768)
+CONTROL red as planted, control: row projection q4 g64 at 1024 threads tf_row_projection_q4_f32: 2 limit problems
+error: pipeline tf_ctl_big_tg: Threadgroup memory size (36864) exceeds the maximum threadgroup memory allowed (32768)
+RED  control: 36 KiB tf_ctl_big_tg: no pipeline on this GPU (PipelineBuild)
+CONTROL red as planted, control: 36 KiB tf_ctl_big_tg: 8 limit problems
+SUMMARY 2 kernels: 2 pass gates 1-4, 0 fail, 0 known findings; 10 controls: 10 red as planted, 0 missed; 0 limit problems; gates 1271 ms, limits 449 ms

@@ -27,6 +27,31 @@ pub fn hostTests(b: *std.Build, family: *std.Build.Step) void {
     b.step("test-kernel-seed-host", "Named contract fixtures keep their seed when entries are inserted").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = contract, .filters = &.{"contract seed:"} })).step);
     const step = b.step("test-kernel-contract", "The kernel contract's host tests: gate logic, controls, every launch against every chip");
     step.dependOn(&run.step);
+    const mg_ref = b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("zig/src/core/muse_glimmer_q4k_contract_host.zig"),
+        .target = b.graph.host,
+        .optimize = .debug,
+    }) }));
+    const mg_ctl = b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("zig/tests/contract/metal_muse_glimmer_q4k_controls_host.zig"),
+        .target = b.graph.host,
+        .optimize = .debug,
+        .imports = &.{.{ .name = "kernel_sources", .module = b.createModule(.{ .root_source_file = b.path("zig/kernels/metal/sources.zig") }) }},
+    }) }));
+    const mg_gate = b.addRunArtifact(b.addTest(.{ .root_module = contract, .filters = &.{"Glimmer Q4_K declared launches"} }));
+    const mg_host = b.step("test-muse-glimmer-q4k-contract-host", "Glimmer Q4_K exact ordered BF16 replacements: bounds and source controls (no GPU)");
+    mg_host.dependOn(&mg_ref.step);
+    mg_host.dependOn(&mg_ctl.step);
+    mg_host.dependOn(&mg_gate.step);
+    const mg_select = b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("zig/tests/contract/metal_selection.zig"),
+        .target = b.graph.host,
+        .optimize = .debug,
+    }) }));
+    mg_host.dependOn(&mg_select.step);
+    step.dependOn(&mg_select.step);
+    step.dependOn(&mg_ref.step);
+    step.dependOn(&mg_ctl.step);
     @import("clef_cuda_contract.zig").hostTest(b, step);
     const draft_bits = b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("zig/tests/contract/qwen4_dflash2_bits.zig"),

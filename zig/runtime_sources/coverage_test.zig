@@ -9,6 +9,7 @@ const exclusions = [_]Exclusion{
     .{ .path = "kernel_sources.drama3", .reason = "the engine loads prebuilt Drama3 metallibs; these texts are for kernel contracts" },
     .{ .path = "kernel_sources.zonos3", .reason = "the engine loads prebuilt ZONOS3 metallibs; these texts are for kernel contracts" },
     .{ .path = "kernel_sources.qwen3_asr", .reason = "the binding embeds a prebuilt Qwen3-ASR metallib; this text is for kernel contracts" },
+    .{ .path = "kernel_sources.muse_glimmer_q4k", .reason = "the engine loads prebuilt muse_glimmer metallibs; these texts are for kernel contracts" },
     .{ .path = "kernel_sources.muse_glimmer_exl3_fuse", .reason = "the engine loads prebuilt muse_glimmer metallibs; these texts are for kernel contracts" },
     .{ .path = "kernel_sources.muse_glimmer_ops", .reason = "the engine loads prebuilt muse_glimmer metallibs; these texts are for kernel contracts" },
     .{ .path = "kernel_sources.muse_glimmer_dflash2", .reason = "the engine loads prebuilt muse_glimmer metallibs; these texts are for kernel contracts" },

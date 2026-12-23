@@ -85,6 +85,10 @@ fn resolve(a: std.mem.Allocator, device: mtl.Device, d: limits.MetalLaunch, comp
         if (!assemble) return undefined;
         return .{ .decl = d, .function = fun, .here = sources.core_exl3_dequant, .pre_m5 = sources.core_exl3_dequant };
     }
+    if (std.mem.startsWith(u8, d.name, "muse_glimmer q4k ")) {
+        if (!assemble) return undefined;
+        return .{ .decl = d, .function = fun, .here = sources.muse_glimmer_q4k, .pre_m5 = sources.muse_glimmer_q4k, .language = .{ 3, 2 }, .math_functions = .precise };
+    }
     if (std.mem.startsWith(u8, d.name, "muse_glimmer exl3 ")) {
         if (!assemble) return undefined;
         const src = if (std.mem.startsWith(u8, d.name, "muse_glimmer exl3 fuse "))

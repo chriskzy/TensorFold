@@ -10,7 +10,16 @@ pub const Size = struct {
     }
 };
 pub const DispatchType = enum { serial, concurrent };
-pub const Device = struct {};
+pub const Device = struct {
+    device_name: [:0]const u8 = "Test GPU",
+    gpu_cores: u32 = 0,
+    pub fn gpuCores(d: Device) u32 {
+        return d.gpu_cores;
+    }
+    pub fn name(d: Device) [*:0]const u8 {
+        return d.device_name.ptr;
+    }
+};
 pub const Library = struct {};
 pub const Buffer = struct {
     id: u32,
@@ -26,8 +35,18 @@ pub const Pipeline = struct {
     name: []const u8,
     threads: usize = 1024,
     pub var limit: usize = 1024;
+    pub var optional_limit: usize = 1024;
+    pub var optional_width: usize = 32;
+    pub var optional_missing = false;
     pub fn init(_: Device, _: Library, name: []const u8, _: bool) !Pipeline {
         return .{ .name = name, .threads = limit };
+    }
+    pub fn initOptional(_: Device, _: Library, kernel_name: []const u8, _: bool) !Pipeline {
+        if (optional_missing) return error.Missing;
+        return .{ .name = kernel_name, .threads = optional_limit };
+    }
+    pub fn simdWidth(_: Pipeline) usize {
+        return optional_width;
     }
     pub fn maxThreads(p: Pipeline) usize {
         return p.threads;

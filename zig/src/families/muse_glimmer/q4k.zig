@@ -12,6 +12,17 @@ pub const butterfly = [_]u5{ 16, 8, 4, 2, 1 };
 /// Rows each kernel variant keeps in registers; a variant never changes any row's arithmetic.
 pub const row_blocks = [_]u32{ 1, 4, 8 };
 pub const symbols = [_][]const u8{ "mg_q4k_gemv_bf16_r1", "mg_q4k_gemv_bf16_r4", "mg_q4k_gemv_bf16_r8" };
+/// One SIMD group produces two or four disjoint logical output lanes.
+pub const decode_symbols = [_][]const u8{ "mg_q4k_decode_bf16_p2", "mg_q4k_decode_bf16_p4" };
+pub const decode_parts = [_]u32{ 2, 4 };
+
+/// Only exact shapes measured on M4 Max; unknown/small/prefill routes use the original kernel.
+pub fn decodeVariant(a: Args) ?usize {
+    if (a.rows != 1) return null;
+    if (a.K == 6656 and a.N == 4096) return 0;
+    if ((a.K == 6656 and (a.N == 19968 or a.N == 202048)) or (a.K == 19968 and a.N == 6656)) return 1;
+    return null;
+}
 
 /// The projection arguments; the same layout as `kernels.DenseArgs` and the shader's `DenseArgs`.
 pub const Args = extern struct {

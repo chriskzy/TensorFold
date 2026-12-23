@@ -19,6 +19,7 @@ pub const reference_threads = @import("contract/reference_threads.zig");
 pub const affine = @import("contract/affine.zig");
 pub const steer = @import("contract/steer.zig");
 pub const dense = @import("contract/dense.zig");
+pub const muse_glimmer_q4k_ref = @import("contract/muse_glimmer_q4k_ref.zig");
 pub const norms_ref = @import("norms_ref.zig");
 /// NVFP4 round trip (Kolibri 1.1's K and V): the host rule the Metal round must equal bit for bit.
 pub const nvfp4_round = @import("nvfp4_round.zig");
@@ -102,6 +103,7 @@ test {
     _ = affine;
     _ = reference_threads;
     _ = dense;
+    _ = muse_glimmer_q4k_ref;
     _ = limits;
     _ = registry;
     _ = cubin;

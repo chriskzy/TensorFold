@@ -1,0 +1,50 @@
+Build Summary: 13/13 steps succeeded; 40/40 tests passed
+test-muse-glimmer-q4k-contract-host success
++- run test 17 pass (17 total) 182ms MaxRSS:3M
+|  +- compile test debug native success 1s MaxRSS:284M
+|     +- run exe test-allocator-runner-source (test_runner.zig) success 184ms
+|     |  +- compile exe test-allocator-runner-source debug native success 1s MaxRSS:261M
+|     |     +- options cached
+|     +- options (reused)
+|     +- options cached
++- run test 2 pass (2 total) 140ms MaxRSS:3M
+|  +- compile test debug native success 1s MaxRSS:279M
+|     +- run exe test-allocator-runner-source (test_runner.zig) (+1 more reused dependencies)
+|     +- options (reused)
+|     +- options (reused)
++- run test 21 pass (21 total) 201ms MaxRSS:10M
+   +- compile test debug native success 10s MaxRSS:580M
+      +- run exe test-runner-source-macos (test_runner_macos.zig) success 220ms
+      |  +- compile exe test-runner-source-macos debug native success 1s MaxRSS:256M
+      |     +- options (reused)
+      +- options (reused)
+      +- options (reused)
+
+
+--- Added inventory negative-control host test; first three suites cached ---
+Build Summary: 15/15 steps succeeded; 1/1 tests passed
+test-muse-glimmer-q4k-contract-host success
++- run test cached
+|  +- compile test debug native cached 36ms MaxRSS:32M
+|     +- run exe test-allocator-runner-source (test_runner.zig) cached
+|     |  +- compile exe test-allocator-runner-source debug native cached 38ms MaxRSS:32M
+|     |     +- options cached
+|     +- options (reused)
+|     +- options cached
++- run test cached
+|  +- compile test debug native cached 36ms MaxRSS:32M
+|     +- run exe test-allocator-runner-source (test_runner.zig) (+1 more reused dependencies)
+|     +- options (reused)
+|     +- options (reused)
++- run test cached
+|  +- compile test debug native cached 42ms MaxRSS:32M
+|     +- run exe test-runner-source-macos (test_runner_macos.zig) cached
+|     |  +- compile exe test-runner-source-macos debug native cached 42ms MaxRSS:32M
+|     |     +- options (reused)
+|     +- options (reused)
+|     +- options (reused)
++- run test 1 pass (1 total) 140ms MaxRSS:3M
+   +- compile test debug native success 1s MaxRSS:271M
+      +- run exe test-allocator-runner-source (test_runner.zig) (+1 more reused dependencies)
+      +- options (reused)
+      +- options (reused)
