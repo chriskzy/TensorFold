@@ -51,6 +51,11 @@ OUT=2/8 and the legacy OUT=1 remain selectable. Linux host parsing and planted-c
 recording checks, Metal bit-equality, served token identity and tokens/s are not yet measured, so this is not a `done`
 speed result. The #5656 fused-projection caller is not migrated and has no new speed or byte-equality evidence here.
 
+Muse Glimmer Metal has a prepared exact Q4_K single-row packed-output experiment limited to measured 40-core M4 Max shapes.
+The existing R1 path stays in place on all other devices/shapes, prefill, and unavailable optional pipelines.
+Host checks and 720 exact [synthetic GPU comparisons](../tools/bench/muse_glimmer_q4k_decode.md) pass; selected shapes use 13–25% less GPU time. This is separate from served token identity,
+full kernel-contract registration and end-to-end throughput, which remain pending. This is not a `done` speed result.
+
 ## The table
 
 Each cell is one of these:

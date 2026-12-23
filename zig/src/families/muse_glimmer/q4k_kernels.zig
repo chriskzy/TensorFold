@@ -8,9 +8,10 @@ pub const Args = q4k.Args;
 
 pub const Kernels = struct {
     pipes: [q4k.symbols.len]mtl.Pipeline,
+    decode_pipes: [q4k.decode_symbols.len]?mtl.Pipeline = @splat(null),
 
     pub fn init(dev: mtl.Device, lib: mtl.Library) !Kernels {
-        var k: Kernels = undefined;
+        var k: Kernels = .{ .pipes = undefined };
         var made: usize = 0;
         errdefer for (k.pipes[0..made]) |p| p.deinit();
         for (&k.pipes, q4k.symbols) |*p, name| {
@@ -18,23 +19,43 @@ pub const Kernels = struct {
             made += 1;
             if (p.maxThreads() < q4k.threads) return error.Q4kThreadgroupTooSmall;
         }
+        // The observed gain is specific to M4 Max; no selection on unknown hardware.
+        if (std.mem.eql(u8, std.mem.span(dev.name()), "Apple M4 Max") and dev.gpuCores() == 40) {
+            for (&k.decode_pipes, q4k.decode_symbols) |*p, name| {
+                const candidate = mtl.Pipeline.initOptional(dev, lib, name, false) catch continue;
+                if (candidate.maxThreads() < q4k.threads or candidate.simdWidth() != q4k.simd_width) {
+                    candidate.deinit();
+                    continue;
+                }
+                p.* = candidate;
+            }
+        }
         return k;
     }
 
     pub fn deinit(k: *Kernels) void {
         for (k.pipes) |p| p.deinit();
+        for (k.decode_pipes) |p| if (p) |pipe| pipe.deinit();
     }
 
     /// `y = x W^T` in BF16 with the canonical FP32 order; a launch that would leave a buffer panics.
     pub fn project(k: *const Kernels, e: mtl.ComputeEncoder, x: Ref, w: Ref, y: Ref, a: Args) void {
         if (k.refusal(x, w, y, a)) |why| std.debug.panic("Q4_K projection refused: {s}", .{why});
         const l = q4k.launch(a);
-        e.setPipeline(k.pipes[l.variant]);
+        var pipe = k.pipes[l.variant];
+        var groups = l.groups;
+        if (q4k.decodeVariant(a)) |variant| {
+            if (k.decode_pipes[variant]) |candidate| {
+                pipe = candidate;
+                groups = 1 + (a.N - 1) / (q4k.outputs_per_group * q4k.decode_parts[variant]);
+            }
+        }
+        e.setPipeline(pipe);
         e.setBuffer(x.buf, x.off, 0);
         e.setBuffer(w.buf, w.off, 1);
         e.setBuffer(y.buf, y.off, 2);
         e.setValue(a, 3);
-        e.dispatchGroups(mtl.Size.of(l.groups, 1, 1), mtl.Size.of(l.threads, 1, 1));
+        e.dispatchGroups(mtl.Size.of(groups, 1, 1), mtl.Size.of(l.threads, 1, 1));
     }
 
     /// Why a launch would be unsafe, or null: a weight these kernels do not own, or a read or write past a buffer.

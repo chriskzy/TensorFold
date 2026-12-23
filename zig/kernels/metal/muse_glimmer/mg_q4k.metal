@@ -66,3 +66,60 @@ template <typename OutT, int RB>
 template [[host_name("mg_q4k_gemv_bf16_r1")]] kernel void mg_q4k_gemv<bfloat, 1>(device const bfloat*, device const uchar*, device bfloat*, constant DenseArgs&, uint, uint, uint);
 template [[host_name("mg_q4k_gemv_bf16_r4")]] kernel void mg_q4k_gemv<bfloat, 4>(device const bfloat*, device const uchar*, device bfloat*, constant DenseArgs&, uint, uint, uint);
 template [[host_name("mg_q4k_gemv_bf16_r8")]] kernel void mg_q4k_gemv<bfloat, 8>(device const bfloat*, device const uchar*, device bfloat*, constant DenseArgs&, uint, uint, uint);
+
+// Decode-only: pack 2 or 4 independent output rows per SIMD group.
+// Each physical lane maintains the original logical lane streams, in order.
+// The first levels of the original XOR tree combine local registers; the
+// remaining levels use only shuffles within the corresponding sub-group.
+template <typename OutT, uint Parts>
+[[kernel, max_total_threads_per_threadgroup(128)]] void mg_q4k_decode_partition(
+    device const bfloat* X [[buffer(0)]],
+    device const uchar* W [[buffer(1)]],
+    device OutT* Y [[buffer(2)]],
+    constant DenseArgs& a [[buffer(3)]],
+    uint2 tg [[threadgroup_position_in_grid]],
+    uint sg [[simdgroup_index_in_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]]) {
+  constexpr uint width = 32u / Parts;
+  const uint local = lane % width;
+  const uint n = tg.x * (4u * Parts) + sg * Parts + lane / width;
+  if (a.rows != 1u || n >= a.N) return;
+  const uint nb = a.K >> 8;
+  device const uchar* wr = W + ulong(n) * ulong(nb) * 144ul;
+  float acc[Parts];
+  for (uint p=0; p<Parts; ++p) acc[p]=0.0f;
+  for (uint b=0; b<nb; ++b) {
+    device const uchar* blk = wr + ulong(b) * 144ul;
+    const float d=mg_q4k_half(blk);
+    const float dmin=mg_q4k_half(blk+2);
+    for (uint j=0; j<8u; ++j) {
+      uint sc,m;
+      if (j<4u) {
+        sc=uint(blk[4u+j]) & 63u;
+        m=uint(blk[8u+j]) & 63u;
+      } else {
+        sc=(uint(blk[8u+j])&15u)|((uint(blk[j])>>6)<<4);
+        m=(uint(blk[8u+j])>>4)|((uint(blk[4u+j])>>6)<<4);
+      }
+      const float dl=d*float(sc), ml=dmin*float(m);
+      for (uint p=0; p<Parts; ++p) {
+        const uint logical_lane=local+p*width;
+        const uint byte=uint(blk[16u+32u*(j>>1)+logical_lane]);
+        const uint q=(j&1u)!=0u ? byte>>4 : byte&15u;
+        const float w=dl*float(q)-ml;
+        const ulong col=ulong(b)*256ul+ulong(j)*32ul+ulong(logical_lane);
+        acc[p]=acc[p]+w*float(X[col]);
+      }
+    }
+  }
+  // Match lane zero of the canonical XOR butterfly, including operand order.
+  for (uint step=Parts/2u; step>0u; step>>=1u)
+    for (uint p=0; p<step; ++p)
+      acc[p]=acc[p]+acc[p+step];
+  float v=acc[0];
+  for (uint step=width/2u;step>0u;step>>=1u)
+    v=v+simd_shuffle_xor(v,ushort(step));
+  if(local==0u) Y[n]=OutT(v);
+}
+template [[host_name("mg_q4k_decode_bf16_p2")]] kernel void mg_q4k_decode_partition<bfloat,2>(device const bfloat*,device const uchar*,device bfloat*,constant DenseArgs&,uint2,uint,uint);
+template [[host_name("mg_q4k_decode_bf16_p4")]] kernel void mg_q4k_decode_partition<bfloat,4>(device const bfloat*,device const uchar*,device bfloat*,constant DenseArgs&,uint2,uint,uint);

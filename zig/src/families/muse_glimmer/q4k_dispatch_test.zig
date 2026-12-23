@@ -192,3 +192,55 @@ test "q4k parity: the live fixture weight belongs to the dispatching kernels" {
     try t.expect(k.refusal(buf(1, 3 * 1024), w, buf(3, 3 * 20), a) == null);
     try t.expect(other.refusal(buf(1, 3 * 1024), w, buf(3, 3 * 20), a) != null);
 }
+
+test "q4k decode: only measured M4 Max shapes and available 32-lane pipelines select packed outputs" {
+    var log: std.ArrayList(mtl.Call) = .empty;
+    defer log.deinit(t.allocator);
+    const e: mtl.ComputeEncoder = .{ .calls = &log };
+    const C = struct { k: u32, n: u32, rows: u32, part: u32 };
+    const cases = [_]C{
+        .{ .k = 6656, .n = 4096, .rows = 1, .part = 2 },
+        .{ .k = 6656, .n = 19968, .rows = 1, .part = 4 },
+        .{ .k = 19968, .n = 6656, .rows = 1, .part = 4 },
+        .{ .k = 6656, .n = 202048, .rows = 1, .part = 4 },
+        .{ .k = 6656, .n = 256, .rows = 1, .part = 1 },
+        .{ .k = 6656, .n = 4097, .rows = 1, .part = 1 },
+        .{ .k = 6656, .n = 4096, .rows = 2, .part = 1 },
+    };
+    for ([_]struct { name: [:0]const u8, cores: u32, missing: bool, width: usize, limit: usize }{
+        .{ .name = "Apple M4 Max", .cores = 40, .missing = false, .width = 32, .limit = 1024 },
+        .{ .name = "Apple M4", .cores = 10, .missing = false, .width = 32, .limit = 1024 },
+        .{ .name = "Apple M4 Max", .cores = 32, .missing = false, .width = 32, .limit = 1024 },
+        .{ .name = "Apple M4 Max", .cores = 0, .missing = false, .width = 32, .limit = 1024 },
+        .{ .name = "Apple M4 Max", .cores = 40, .missing = true, .width = 32, .limit = 1024 },
+        .{ .name = "Apple M4 Max", .cores = 40, .missing = false, .width = 16, .limit = 1024 },
+        .{ .name = "Apple M4 Max", .cores = 40, .missing = false, .width = 32, .limit = 64 },
+    }, 0..) |device, variant| {
+        mtl.Pipeline.optional_missing = device.missing;
+        mtl.Pipeline.optional_width = device.width;
+        mtl.Pipeline.optional_limit = device.limit;
+        defer {
+            mtl.Pipeline.optional_missing = false;
+            mtl.Pipeline.optional_width = 32;
+            mtl.Pipeline.optional_limit = 1024;
+        }
+        var k = try qk.Kernels.init(.{ .device_name = device.name, .gpu_cores = device.cores }, .{});
+        defer k.deinit();
+        for (cases) |c| {
+            log.clearRetainingCapacity();
+            const a: q4k.Args = .{ .K = c.k, .N = c.n, .rows = c.rows, .x_stride = c.k + 32, .y_stride = c.n + 3 };
+            const x_len = @as(usize, c.rows) * a.x_stride * 2;
+            const w_len = @as(usize, c.n) * @as(usize, @intCast(q4k.rowBytes(c.k)));
+            const y_len = @as(usize, c.rows) * a.y_stride * 2;
+            try t.expect(k.refusal(buf(1, x_len), weight(&k, 2, w_len - 1), buf(3, y_len), a) != null);
+            k.project(e, buf(1, x_len), weight(&k, 2, w_len), buf(3, y_len), a);
+            const part = if (variant == 0) c.part else 1;
+            const sym = if (part == 2) q4k.decode_symbols[0] else if (part == 4) q4k.decode_symbols[1] else q4k.symbols[q4k.launch(a).variant];
+            try t.expectEqual(@as(usize, 6), log.items.len);
+            try t.expectEqualStrings(sym, log.items[0].pipeline);
+            try t.expectEqual(@as(usize, 1 + (c.n - 1) / (4 * part)), log.items[5].dispatch.groups.width);
+            try t.expectEqual(@as(usize, 128), log.items[5].dispatch.threads.width);
+            try t.expectEqualSlices(u8, std.mem.asBytes(&a), log.items[4].value.bytes[0..log.items[4].value.len]);
+        }
+    }
+}
