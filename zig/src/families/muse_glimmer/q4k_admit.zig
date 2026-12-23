@@ -177,6 +177,19 @@ fn slot(doc: *const gguf.Document, problem: *Problem, name: []const u8, class: C
     return .{ .offset = absolute, .bytes = t.len, .kind = t.kind };
 }
 
+/// Called after slot() established shape, kind and exact BF16 representation.
+/// A nonfinite learned norm cannot yield an admitted numerical model. Keep this
+/// new official-profile guarantee independent of the legacy underscore profile.
+fn finiteOfficialNorm(doc: *const gguf.Document, problem: *Problem, name: []const u8) Error!void {
+    const tensor = doc.getTensor(name) orelse return fail(problem, name, "required norm is missing", error.MissingTensor);
+    const width: usize = if (tensor.kind == .bf16) 2 else 4;
+    var i: usize = 0;
+    while (i < tensor.bytes.len) : (i += width) {
+        const bits: u16 = std.mem.readInt(u16, tensor.bytes[i + width - 2 ..][0..2], .little);
+        if (bits & 0x7f80 == 0x7f80) return fail(problem, name, "official norm contains a nonfinite weight", error.InexactNorm);
+    }
+}
+
 /// Validate the official profile. All
 /// extra Q/K norms must match the current weightless QK norm semantics exactly.
 fn uniformF32(doc: *const gguf.Document, problem: *Problem, name: []const u8, count: u64, value: f32) Error!void {
@@ -233,11 +246,13 @@ pub fn validateOfficial(c: config.Config, doc: *const gguf.Document, problem: *P
     _ = try slot(doc, problem, "token_embd.weight", .q4k, .{ c.hidden, c.vocab });
     _ = try slot(doc, problem, "output.weight", .q4k, .{ c.hidden, c.vocab });
     _ = try slot(doc, problem, "output_norm.weight", .norm, .{ c.hidden, 1 });
+    try finiteOfficialNorm(doc, problem, "output_norm.weight");
     var name_buf: [96]u8 = undefined;
     for (0..c.layers) |li| {
         inline for (layer_specs) |spec| {
             const name = std.fmt.bufPrint(&name_buf, "blk.{d}.{s}.weight", .{ li, spec.gguf }) catch unreachable;
             _ = try slot(doc, problem, name, spec.class, layerShape(c, spec.field));
+            if (spec.class == .norm) try finiteOfficialNorm(doc, problem, name);
         }
         const q = std.fmt.bufPrint(&name_buf, "blk.{d}.attn_q_norm.weight", .{li}) catch unreachable;
         try uniformF32(doc, problem, q, c.head_dim, c.qk_scale_factor);

@@ -31,6 +31,7 @@ pub const Defect = struct {
     extra: []const u8 = "",
     norm_kind: gguf.TensorKind = .f32,
     inexact: []const u8 = "",
+    nonfinite: []const u8 = "",
     alignment: ?u32 = null,
     padding: u1 = 0,
     odd_output: bool = false,
@@ -181,8 +182,16 @@ pub fn build(c: config.Config, d: Defect) !Doc {
             .f32 => for (0..data.len / 4) |e| {
                 const low: u32 = if (std.mem.eql(u8, i.name, d.inexact) and e == 3) 1 else 0;
                 const bits: u32 = if (d.official and std.mem.endsWith(u8, i.name, "attn_q_norm.weight")) @bitCast(c.qk_scale_factor) else if (d.official and std.mem.endsWith(u8, i.name, "attn_k_norm.weight")) @bitCast(@as(f32, 1.0)) else (0x3F80 + @as(u32, @intCast(e % 64))) << 16;
-                std.mem.writeInt(u32, data[e * 4 ..][0..4], bits ^ low, .little);
+                const planted = std.mem.eql(u8, i.name, d.nonfinite) and e == 3;
+                std.mem.writeInt(u32, data[e * 4 ..][0..4], if (planted) 0x7fc00000 else bits ^ low, .little);
             },
+            .bf16 => if (d.official) {
+                for (0..data.len / 2) |e| {
+                    const planted = std.mem.eql(u8, i.name, d.nonfinite) and e == 3;
+                    const bits: u16 = if (planted) 0xff80 else 0x3f80 + @as(u16, @intCast(e % 64));
+                    std.mem.writeInt(u16, data[e * 2 ..][0..2], bits, .little);
+                }
+            } else prng.random().bytes(data),
             else => prng.random().bytes(data),
         }
     }
@@ -323,4 +332,6 @@ test "official hyphen profile admits only strict quantized globals and uniform n
     try expectRefused(error.GgufConfigMismatch, "muse-glimmer.block_count", .{ .official = true, .block_count = 3 });
     try expectRefused(error.GgufConfigMismatch, "muse-glimmer.attention.sliding_window_pattern", .{ .official = true, .wrong_pattern = true });
     try expectRefused(error.GgufConfigMismatch, "muse-glimmer.logit_scale", .{ .official = true, .wrong_scale = true });
+    try expectRefused(error.InexactNorm, "blk.1.ffn_norm.weight", .{ .official = true, .nonfinite = "blk.1.ffn_norm.weight" });
+    try expectRefused(error.InexactNorm, "output_norm.weight", .{ .official = true, .norm_kind = .bf16, .nonfinite = "output_norm.weight" });
 }

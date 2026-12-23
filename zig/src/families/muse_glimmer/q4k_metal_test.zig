@@ -273,3 +273,26 @@ test "Official GGUF interleaved QK rotary pairs match HF split-half coordinates"
         try t.expectEqualSlices(u16, v1.slice(u16, 74 * D)[73 * D ..], v2.slice(u16, 74 * D)[73 * D ..]);
     }
 }
+
+test "Official GGUF integrated two-layer layout matches HF ordering and rejects independent representation faults" {
+    const pool = mtl.objc.Pool.push();
+    defer pool.pop();
+    const g = try Gpu.init();
+    defer g.deinit();
+    var base = try mg.kernels.Kernels.init(g.dev, g.lib);
+    defer base.deinit();
+    var k = try mg.q4k_kernels.Kernels.init(g.dev, g.lib);
+    defer k.deinit();
+    const report = try mg.q4k_parity.officialLayout(t.allocator, g.dev, g.q, &base, &k);
+    std.debug.print("Official GGUF integrated layout: {any}\n", .{report});
+    for ([_]mg.q4k_parity.Verify{ report.legacy, report.official, report.cross_layout }) |r| {
+        try t.expectEqual(@as(u32, 320), r.logits);
+        try t.expectEqual(@as(u32, 0), r.nonfinite);
+        try t.expectEqual(@as(u32, 0), r.mismatches);
+    }
+    for ([_]mg.q4k_parity.Verify{ report.wrong_norm, report.wrong_rope }) |r| {
+        try t.expectEqual(@as(u32, 320), r.logits);
+        try t.expectEqual(@as(u32, 0), r.nonfinite);
+        try t.expect(r.mismatches > 0);
+    }
+}
