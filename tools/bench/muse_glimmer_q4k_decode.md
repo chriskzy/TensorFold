@@ -28,3 +28,60 @@ Base `59dd1fe8b7e32c5792f5a26d5d46c01720c3a4b0`, Zig 0.17.0, Metal 3.2 strict fl
 For contrast, K6656/N256 is 12.09% slower in P2 and 79.10% slower in P4 on GPU. All small shapes and unmeasured shapes retain R1. Two seed/control experiments with the earlier compatibility shader independently showed substantially similar GPU trends; they are not this branch's production timing receipt. `zig build test-muse-glimmer-q4k-host -j1 --summary all` passed 74/74 host tests (37 Debug, 37 ReleaseSafe). The real inference checkpoint and repository-wide kernel contract are **not** qualified by this test. No FP32 logits path or GGUF admission expansion is claimed; those are separate compatibility work on this base.
 
 Rebased on upstream `ba89fa4d76068d974b1b09f30f21cc74eb8dd189`: all affected operator, shader, recording test and stub bytes are unchanged from the measured commit, the shader SHA remains identical, and the 74/74 host tests were rerun successfully. The 40-core model and 32-wide SIMD requirement are checked by the candidate dispatcher; any missing optional pipeline or unknown GPU core count retains the old path.
+
+## Selective kernel-contract qualification (M4 Max)
+
+The repository's contract runner now tests the unchanged production P2 and P4
+shader source as replacements for independently compiled, unmodified R1. No
+checkpoint, inference server or runtime dispatcher change is involved.
+
+```sh
+zig build test-muse-glimmer-q4k-contract-host -j1 --summary all
+zig build tf-kernel-contract -Doptimize=ReleaseSafe -j1 --summary all
+zig-out/bin/tf-kernel-contract --only 'muse_glimmer q4k'
+```
+
+The fixture decodes raw packed GGUF Q4_K blocks independently into float64
+weights and uses synthetic BF16 activations. Every admitted launch is one row
+with a 32-wide SIMD group and 128 total threads; nonfinite tests dispatch five
+independent rows. Inputs have a poisoned stride pad; outputs have independent
+guarded allocations. Gate 3 compares every output byte against R1, including
+the four measured production dimensions and selected tile/K edge cases. The
+largest synthetic weight fixture is 756,467,712 bytes; peak explicit fixture
+allocation (host plus shared Metal buffer) is about 1.41 GiB, excluding
+compiler/runtime overhead. The FP32 sum witness is exact before BF16 output
+rounding, and also proves that FP16 or BF16 accumulators cannot pass it. An
+additional witness places +2^24, -2^24 and +1 in reduction lanes so reversing
+the order of the XOR tree changes the result, even when the output type is BF16.
+
+| Gate | P2 | P4 |
+|:---|:---|:---|
+| Nonfinite classes | 68 nonfinite, 17 finite | 68 nonfinite, 17 finite |
+| Repeat and memory guards | 5 identical repeats, unchanged inputs/guards, no overlap | same |
+| Exact replacement (R1) | 10 shapes, all bytes equal | 11 shapes, all bytes equal |
+| FP32 depth witness | K6656, exact; BF16 misses by 256×, FP16 overflows | K19968, exact; BF16 misses by 256×, FP16 overflows |
+| Live launch limits | 128 threads, 0 threadgroup bytes | 128 threads, 0 threadgroup bytes |
+
+Five source mutations per variant each failed its intended gate: flush
+nonfinite operands, write past the output, omit the last partial tile output,
+ascending instead of descending XOR, and FP16 accumulators. The mutant source
+never supplies the R1 baseline. The live limit gate covered three actual
+entries (R1, P2 and P4), with the harness's two standard negative launch
+controls also caught. Declared launch records passed across M1–M5 families;
+this is not a device execution claim for every Apple chip.
+
+Exact execution receipt, 2026-12-23, base
+`fbb00d4e2e364993d13725b8a191cc2c64e3857d`, Zig 0.17.0,
+Apple M4 Max `applegpu_g16`, seed `0x6b63`:
+compile-only 43/43 steps, executable SHA-256
+`9db176974d2d06667d6c2d1caee5d4e1eb6dcbd2b2b010286156737a1ba308b9`.
+The [raw selective device receipt](results/muse_glimmer_q4k_contract_m4max.txt)
+has exit 0: 2 kernels pass, 0 fail, 0 known findings, 10 controls red as
+planted, 0 missed, 0 limit problems. A first sandboxed invocation skipped
+because it had no Metal device; the receipt is from the native invocation.
+The direct independent host fixture passed 17/17 tests. The named combined
+host gate (reference, source controls and declared launch negative control)
+is still pending a fresh run. The reported gate durations are correctness
+runner durations, not performance benchmarks. Offline Gate 5 compiler
+qualification, full suite, real-checkpoint token identity and served-model
+throughput are not established by this selective test.

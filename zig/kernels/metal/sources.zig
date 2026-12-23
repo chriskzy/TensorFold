@@ -507,6 +507,7 @@ const mg_common_hdr = blk: {
     const pragma = "#pragma once\n";
     break :blk if (std.mem.indexOf(u8, raw, pragma)) |at| raw[0..at] ++ raw[at + pragma.len ..] else raw;
 };
+pub const muse_glimmer_q4k = inlined(@embedFile("muse_glimmer/mg_q4k.metal"), "mg_common.h", mg_common_hdr);
 pub const muse_glimmer_exl3_fuse = inlined(@embedFile("muse_glimmer/mg_exl3_fuse.metal"), "mg_common.h", mg_common_hdr);
 pub const muse_glimmer_ops = inlined(@embedFile("muse_glimmer/mg_ops.metal"), "mg_common.h", mg_common_hdr);
 pub const muse_glimmer_dflash2 = inlined(@embedFile("muse_glimmer/mg_dflash2.metal"), "mg_common.h", mg_common_hdr);
