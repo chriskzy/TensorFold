@@ -9,6 +9,7 @@ pub const Args = q4k.Args;
 pub const Kernels = struct {
     pipes: [q4k.symbols.len]mtl.Pipeline,
     pipes_f32: [q4k.symbols_f32.len]mtl.Pipeline,
+    embed_pipe: mtl.Pipeline,
 
     pub fn init(dev: mtl.Device, lib: mtl.Library) !Kernels {
         var k: Kernels = undefined;
@@ -26,12 +27,16 @@ pub const Kernels = struct {
             made_f32 += 1;
             if (p.maxThreads() < q4k.threads) return error.Q4kThreadgroupTooSmall;
         }
+        k.embed_pipe = try mtl.Pipeline.init(dev, lib, "mg_q4k_embed_rms_norm", false);
+        errdefer k.embed_pipe.deinit();
+        if (k.embed_pipe.maxThreads() < 256) return error.Q4kThreadgroupTooSmall;
         return k;
     }
 
     pub fn deinit(k: *Kernels) void {
         for (k.pipes) |p| p.deinit();
         for (k.pipes_f32) |p| p.deinit();
+        k.embed_pipe.deinit();
     }
 
     /// `y = x W^T` in BF16 with the canonical FP32 order; a launch that would leave a buffer panics.
@@ -65,6 +70,23 @@ pub const Kernels = struct {
     /// Dense hook: logits use a distinct, four-byte-output checked kernel.
     pub fn dense(k: *const Kernels, e: mtl.ComputeEncoder, x: Ref, w: Ref, y: Ref, f32_out: bool, a: anytype) void {
         k.projectTyped(e, x, w, y, .{ .K = a.K, .N = a.N, .rows = a.rows, .x_stride = a.x_stride, .y_stride = a.y_stride }, f32_out);
+    }
+
+    /// The caller must validate actual token IDs before uploading them. The shader
+    /// also refuses out-of-range IDs before any weight dereference.
+    pub fn embedRefusal(k: *const Kernels, ids: Ref, w: Ref, y: Ref, a: q4k.EmbedArgs) ?[]const u8 {
+        if (w.q4k != k) return "the embedding is not a Q4_K reference of these kernels";
+        q4k.checkEmbed(a, room(ids, 4), room(w, 1), room(y, 2)) catch |err| return @errorName(err);
+        return null;
+    }
+    pub fn embed(k: *const Kernels, e: mtl.ComputeEncoder, ids: Ref, w: Ref, y: Ref, a: q4k.EmbedArgs) void {
+        if (k.embedRefusal(ids, w, y, a)) |why| std.debug.panic("Q4_K embedding refused: {s}", .{why});
+        e.setPipeline(k.embed_pipe);
+        e.setBuffer(ids.buf, ids.off, 0);
+        e.setBuffer(w.buf, w.off, 1);
+        e.setBuffer(y.buf, y.off, 2);
+        e.setValue(a, 3);
+        e.dispatchGroups(mtl.Size.of(a.rows, 1, 1), mtl.Size.of(256, 1, 1));
     }
 
     /// The four attention inputs read `x` only, so they need no barrier between them.

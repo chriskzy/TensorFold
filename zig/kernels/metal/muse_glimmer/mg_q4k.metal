@@ -70,3 +70,56 @@ template [[host_name("mg_q4k_gemv_bf16_r8")]] kernel void mg_q4k_gemv<bfloat, 8>
 template [[host_name("mg_q4k_gemv_f32_r1")]] kernel void mg_q4k_gemv<float, 1>(device const bfloat*, device const uchar*, device float*, constant DenseArgs&, uint, uint, uint);
 template [[host_name("mg_q4k_gemv_f32_r4")]] kernel void mg_q4k_gemv<float, 4>(device const bfloat*, device const uchar*, device float*, constant DenseArgs&, uint, uint, uint);
 template [[host_name("mg_q4k_gemv_f32_r8")]] kernel void mg_q4k_gemv<float, 8>(device const bfloat*, device const uchar*, device float*, constant DenseArgs&, uint, uint, uint);
+
+// Quantized input embedding: gather one packed token row and normalize its
+// decoded FP32 values without first rounding the weights to BF16.
+struct Q4kEmbedArgs { uint D; uint rows; uint vocab; uint y_stride; float eps; };
+inline float mg_q4k_element(device const uchar* row, uint i) {
+    device const uchar* blk = row + ulong(i >> 8) * 144ul;
+    const uint j = (i & 255u) >> 5;
+    const uint lane = i & 31u;
+    const uint sc = j < 4u ? uint(blk[4u+j]) & 63u : (uint(blk[8u+j]) & 15u) | ((uint(blk[j]) >> 6) << 4);
+    const uint m = j < 4u ? uint(blk[8u+j]) & 63u : (uint(blk[8u+j]) >> 4) | ((uint(blk[4u+j]) >> 6) << 4);
+    const uint byte = uint(blk[16u+32u*(j>>1)+lane]);
+    const uint q = (j & 1u) ? byte >> 4 : byte & 15u;
+    return (mg_q4k_half(blk) * float(sc)) * float(q) - mg_q4k_half(blk+2) * float(m);
+}
+inline float4 mg_q4k_element4(device const uchar* row, uint d4) {
+    const uint d=d4*4u;
+    return float4(mg_q4k_element(row,d),mg_q4k_element(row,d+1u),mg_q4k_element(row,d+2u),mg_q4k_element(row,d+3u));
+}
+[[kernel, max_total_threads_per_threadgroup(256)]] void mg_q4k_embed_rms_norm(
+    device const uint* ids [[buffer(0)]],
+    device const uchar* embed [[buffer(1)]],
+    device bfloat* out [[buffer(2)]],
+    constant Q4kEmbedArgs& a [[buffer(3)]],
+    uint r [[threadgroup_position_in_grid]],
+    uint t [[thread_index_in_threadgroup]],
+    uint sg [[simdgroup_index_in_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]]) {
+    threadgroup float part[8];
+    if (r >= a.rows || ids[r] >= a.vocab) return;
+    const uint D4 = a.D >> 2;
+    device const uchar* src = embed + ulong(ids[r]) * ulong(a.D >> 8) * 144ul;
+    device bfloat* dst = out + ulong(r) * a.y_stride;
+    float ss=0.0f;
+    float4 xv[7];
+    uint cnt=0u;
+    const bool cached = D4 <= 1792u;
+    for (uint d4=t; d4<D4; d4+=256u) {
+        const float4 v=mg_q4k_element4(src,d4);
+        if (cached) xv[cnt++]=v;
+        ss += dot(v,v);
+    }
+    ss=simd_sum(ss);
+    if (lane==0u) part[sg]=ss;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    const float tot=(part[0]+part[1]+part[2]+part[3])+(part[4]+part[5]+part[6]+part[7]);
+    const float rstd=rsqrt(tot/float(a.D)+a.eps);
+    cnt=0u;
+    for(uint d4=t;d4<D4;d4+=256u) {
+        const float4 v=(cached?xv[cnt++]:mg_q4k_element4(src,d4))*rstd;
+        const uint i=d4*4u;
+        dst[i]=bfloat(v.x); dst[i+1u]=bfloat(v.y); dst[i+2u]=bfloat(v.z); dst[i+3u]=bfloat(v.w);
+    }
+}

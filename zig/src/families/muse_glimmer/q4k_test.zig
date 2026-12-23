@@ -178,3 +178,20 @@ test "Q4_K FP32 logits retain unrounded dot values and strided output sentinels"
     try t.expect(differs > 0);
     try t.expectError(error.Q4kExtent, q4k.projectF32(&w, &x, y[0 .. (rows - 1) * ys + N - 1], a));
 }
+
+test "Q4_K embedding FP32 gather/norm proves token and extent checks before writes" {
+    var prng = std.Random.DefaultPrng.init(0x931a);
+    const D = 256;
+    const rows = 3;
+    const stride = D + 4;
+    var w: [4 * 144]u8 = undefined;
+    fixture.fillBlocks(prng.random(), &w);
+    var y: [rows * stride]u16 = @splat(0x7fbf);
+    const a: q4k.EmbedArgs = .{ .D = D, .rows = rows, .vocab = 4, .y_stride = stride, .eps = 1e-6 };
+    try t.expectError(error.Q4kToken, q4k.embedOracle(&w, &.{ 1, 4, 1 }, &y, a));
+    for (y) |v| try t.expectEqual(@as(u16, 0x7fbf), v);
+    try t.expectError(error.Q4kExtent, q4k.embedOracle(w[0 .. w.len - 1], &.{ 1, 2, 1 }, &y, a));
+    try q4k.embedOracle(&w, &.{ 1, 2, 1 }, &y, a);
+    try t.expectEqualSlices(u16, y[0..D], y[2 * stride ..][0..D]);
+    for (0..rows) |r| for (y[r * stride + D ..][0..4]) |v| try t.expectEqual(@as(u16, 0x7fbf), v);
+}

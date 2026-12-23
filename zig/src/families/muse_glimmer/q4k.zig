@@ -23,6 +23,28 @@ pub const Args = extern struct {
     y_stride: u32,
 };
 
+pub const EmbedArgs = extern struct { D: u32, rows: u32, vocab: u32, y_stride: u32, eps: f32 };
+pub fn checkEmbed(a: EmbedArgs, ids_elems: u64, w_bytes: u64, y_elems: u64) Error!void {
+    if (a.D == 0 or a.D % block_values != 0 or a.rows == 0 or a.vocab == 0 or a.y_stride < a.D or !std.math.isFinite(a.eps) or a.eps <= 0) return error.Q4kShape;
+    if (ids_elems < a.rows or w_bytes < @as(u64, a.vocab) * rowBytes(a.D) or y_elems < @as(u64, a.rows - 1) * a.y_stride + a.D) return error.Q4kExtent;
+}
+/// FP64 sum reference for numerical differential tests; no BF16 rounding until output.
+pub fn embedOracle(w: []const u8, ids: []const u32, y: []u16, a: EmbedArgs) !void {
+    try checkEmbed(a, ids.len, w.len, y.len);
+    for (ids[0..a.rows]) |id| if (id >= a.vocab) return error.Q4kToken;
+    const stride: usize = @intCast(rowBytes(a.D));
+    for (ids[0..a.rows], 0..) |id, r| {
+        const row = w[@as(usize, id) * stride ..][0..stride];
+        var ss: f64 = 0;
+        for (0..a.D) |i| {
+            const x: f64 = dequant(row[i / 256 * 144 ..][0..144], i % 256);
+            ss += x * x;
+        }
+        const inv = 1 / @sqrt(ss / @as(f64, @floatFromInt(a.D)) + @as(f64, a.eps));
+        for (0..a.D) |i| y[r * a.y_stride + i] = f32ToBf16(@floatCast(@as(f64, dequant(row[i / 256 * 144 ..][0..144], i % 256)) * inv));
+    }
+}
+
 pub const Error = error{ Q4kShape, Q4kExtent };
 
 pub const Launch = struct {
