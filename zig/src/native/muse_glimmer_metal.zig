@@ -393,7 +393,7 @@ fn inner(a: A, gpa: A, io: std.Io, o: api.Open, problem: *[]const u8) !api.Opene
         .warm_turns = cache > 0,
         .plain_only = (h.drafter == null),
         .vision = vision_offer,
-        .policy = if (h.gguf == null) policy else if (h.drafter != null) gguf_drafting else gguf_plain,
+        .policy = if (h.gguf == null) policy else if (h.model.?.embed.q4k != null) gguf_quantized_globals else if (h.drafter != null) gguf_drafting else gguf_plain,
     });
     h.host.?.explain = .{ .text = words };
     h.host.?.health = .{ .ctx = h, .read = Host.healthy };
@@ -425,6 +425,7 @@ fn inner(a: A, gpa: A, io: std.Io, o: api.Open, problem: *[]const u8) !api.Opene
 }
 
 const gguf_plain = "Muse Glimmer 1.5 native Metal (exact GGUF Q4_K projections, BF16 embeddings and LM head, 3:1 sliding/full hybrid KV)";
+const gguf_quantized_globals = "Muse Glimmer 1.5 native Metal (exact GGUF Q4_K projections, quantized embeddings and FP32 logits, text-only)";
 const gguf_drafting = "Muse Glimmer 1.5 native Metal (exact GGUF Q4_K projections, BF16 embeddings and LM head, 3:1 sliding/full hybrid KV, DFlash-2 speculative drafting)";
 
 /// GGUF Q4_K text weights: admitted, mapped, held to Metal's limits, then the DFlash-2 drafter when asked for.
@@ -442,6 +443,10 @@ fn openGguf(a: A, gpa: A, io: std.Io, h: *Host, path: [:0]const u8, c: family.co
     h.model = loaded.model;
     try checkMemoryFit(c, h.gguf.?.bytes(), streams, capacity, gpu.device.maxBufferLength(), gpu.device.maxWorkingSet(), problem);
     if (!o.drafts or o.drafter == null) return;
+    if (h.model.?.embed.q4k != null) {
+        problem.* = "Muse Glimmer 1.5: quantized GGUF globals are not admitted for DFlash-2 drafting; use --no-drafts";
+        return error.UnsupportedQuantization;
+    }
     const ring_size = family.state.State.ringSizeFor(c, family.backend.gpu_rows);
     h.drafter = try family.dflash2.Drafter.init(gpa, io, gpu.device, gpu.queue, gpu.lib, c, h.model.?.lm_head, o.drafter.?, streams, family.backend.gpu_rows, ring_size);
 }

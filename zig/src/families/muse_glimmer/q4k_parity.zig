@@ -152,6 +152,9 @@ fn tiny() config.Config {
 
 /// A two-layer Q4_K model: five tokens decoded one at a time, then verified as one five-row pass.
 pub fn decodeVerify(a: std.mem.Allocator, dev: mtl.Device, queue: mtl.Queue, base: *const kernels.Kernels, k: *const qk.Kernels) !Verify {
+    return decodeVerifyWithGlobals(a, dev, queue, base, k, false);
+}
+pub fn decodeVerifyWithGlobals(a: std.mem.Allocator, dev: mtl.Device, queue: mtl.Queue, base: *const kernels.Kernels, k: *const qk.Kernels, quantized_globals: bool) !Verify {
     const c = tiny();
     const H = c.hidden;
     const opts = mtl.ResourceOptions.shared | mtl.ResourceOptions.untracked;
@@ -167,12 +170,18 @@ pub fn decodeVerify(a: std.mem.Allocator, dev: mtl.Device, queue: mtl.Queue, bas
     const shapes = [8][2]usize{ .{ Q, H }, .{ KV, H }, .{ KV, H }, .{ Q, H }, .{ H, Q }, .{ I, H }, .{ I, H }, .{ H, I } };
     var per_layer: usize = 0;
     for (shapes) |nk| per_layer += nk[0] * @as(usize, @intCast(q4k.rowBytes(nk[1])));
-    const quant = try dev.buffer(c.layers * per_layer, opts);
+    const globals_bytes: usize = @as(usize, c.vocab) * @as(usize, @intCast(q4k.rowBytes(H)));
+    const quant_bytes = c.layers * per_layer + if (quantized_globals) 2 * globals_bytes else 0;
+    const quant = try dev.buffer(quant_bytes, opts);
     defer quant.deinit();
-    fixture.fillBlocksExp(prng.random(), quant.contents()[0 .. c.layers * per_layer], 1, 2);
+    fixture.fillBlocksExp(prng.random(), quant.contents()[0..quant_bytes], 1, 2);
     const layers = try a.alloc(weights.Layer, c.layers);
     var model: weights.Model = .{ .a = a, .c = c, .embed = .{ .buf = dense }, .lm_head = slotAs(@FieldType(weights.Model, "lm_head"), .{ .buf = dense, .off = c.vocab * H * 2 }), .final_norm = .{ .buf = dense, .off = 2 * c.vocab * H * 2 }, .layers = layers };
     defer model.deinit();
+    if (quantized_globals) {
+        model.embed = .{ .buf = quant, .off = c.layers * per_layer, .q4k = k };
+        model.lm_head = slotAs(@FieldType(weights.Model, "lm_head"), .{ .buf = quant, .off = c.layers * per_layer + globals_bytes, .q4k = k });
+    }
     var qoff: usize = 0;
     var noff: usize = (2 * c.vocab * H + H) * 2;
     for (layers) |*lay| {

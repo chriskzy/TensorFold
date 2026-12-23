@@ -279,8 +279,20 @@ pub fn diagnostic(problem: *const admit.Problem) []const u8 {
     return problem.name;
 }
 
-test "official hyphen profile is identified but never admitted until global kernels exist" {
-    try expectRefused(error.UnsupportedQuantizedGlobals, "token_embd.weight", .{ .official = true });
+test "official hyphen profile admits only strict quantized globals and uniform norms" {
+    const c = tiny();
+    const doc = try build(c, .{ .official = true });
+    defer {
+        freeNames(doc.infos);
+        doc.deinit();
+    }
+    var parsed = try gguf.Document.parse(t.allocator, doc.bytes, .{});
+    defer parsed.deinit();
+    var problem: admit.Problem = .{};
+    var plan = try admit.admit(t.allocator, c, &parsed, &problem);
+    defer plan.deinit(t.allocator);
+    try t.expectEqual(gguf.TensorKind.q4_k, plan.embed.kind);
+    try t.expectEqual(gguf.TensorKind.q4_k, plan.lm_head.kind);
     try expectRefused(error.InexactNorm, "blk.1.attn_q_norm.weight", .{ .official = true, .inexact = "blk.1.attn_q_norm.weight" });
     try expectRefused(error.InexactNorm, "blk.0.attn_k_norm.weight", .{ .official = true, .inexact = "blk.0.attn_k_norm.weight" });
     try expectRefused(error.MissingTensor, "blk.0.attn_q_norm.weight", .{ .official = true, .missing = "blk.0.attn_q_norm.weight" });

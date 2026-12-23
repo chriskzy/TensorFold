@@ -143,14 +143,18 @@ pub fn open(a: std.mem.Allocator, device: mtl.Device, path: [:0]const u8, c: con
         }
     }
     const final_norm = norm(norms, norm_bytes, file, plan.final_norm, H, ni);
+    var embedding = ref(windows, places.places[si]);
+    var lm_head = ref(windows, places.places[si + 1]);
+    if (plan.embed.kind == .q4_k) embedding.q4k = kernels;
+    if (plan.lm_head.kind == .q4_k) lm_head.q4k = kernels;
     return .{
         .store = .{ .map = map, .windows = windows, .norms = norms, .a = a },
         .model = .{
             .a = a,
             .c = c,
-            .embed = ref(windows, places.places[si]),
+            .embed = embedding,
             .final_norm = final_norm,
-            .lm_head = slotAs(@FieldType(weights.Model, "lm_head"), ref(windows, places.places[si + 1])),
+            .lm_head = slotAs(@FieldType(weights.Model, "lm_head"), lm_head),
             .layers = layers,
         },
     };

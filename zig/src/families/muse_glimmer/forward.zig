@@ -71,7 +71,9 @@ pub fn encode(
     const sm_scale = c.smScale();
 
     // 1. Embedding lookup + weightless RMSNorm -> sc.h
-    k.embedRmsNorm(e, sc.ref("ids"), m.embed, sc.ref("h"), .{
+    if (m.embed.q4k) |q| {
+        q.embed(e, sc.ref("ids"), m.embed, sc.ref("h"), .{ .D = H, .rows = rows, .vocab = c.vocab, .y_stride = H, .eps = c.rms_norm_eps });
+    } else k.embedRmsNorm(e, sc.ref("ids"), m.embed, sc.ref("h"), .{
         .D = H,
         .rows = rows,
         .x_stride = H,

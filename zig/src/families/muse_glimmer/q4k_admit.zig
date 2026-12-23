@@ -18,7 +18,6 @@ pub const Error = error{
     TensorShape,
     TensorAlignment,
     InexactNorm,
-    UnsupportedQuantizedGlobals,
     OutOfMemory,
 };
 
@@ -178,7 +177,7 @@ fn slot(doc: *const gguf.Document, problem: *Problem, name: []const u8, class: C
     return .{ .offset = absolute, .bytes = t.len, .kind = t.kind };
 }
 
-/// Diagnose a known official profile without admitting it to execution. All
+/// Validate the official profile. All
 /// extra Q/K norms must match the current weightless QK norm semantics exactly.
 fn uniformF32(doc: *const gguf.Document, problem: *Problem, name: []const u8, count: u64, value: f32) Error!void {
     const tensor = doc.getTensor(name) orelse return fail(problem, name, "required norm is missing", error.MissingTensor);
@@ -216,14 +215,11 @@ pub fn validateOfficial(c: config.Config, doc: *const gguf.Document, problem: *P
 /// Checks the GGUF against `c` and returns every tensor's place; nothing is read but norm values.
 pub fn admit(a: std.mem.Allocator, c: config.Config, doc: *const gguf.Document, problem: *Problem) Error!Plan {
     const architecture = doc.get("general.architecture");
-    if (architecture != null and architecture.? == .string and std.mem.eql(u8, architecture.?.string, official_arch)) {
-        try validateOfficial(c, doc, problem);
-        return fail(problem, "token_embd.weight", "official Q4_K globals need quantized embedding and FP32 logits kernels; runtime not yet supported", error.UnsupportedQuantizedGlobals);
-    }
-    try metadata(arch, c, doc, problem);
+    const official = architecture != null and architecture.? == .string and std.mem.eql(u8, architecture.?.string, official_arch);
+    if (official) try validateOfficial(c, doc, problem) else try metadata(arch, c, doc, problem);
     if (c.hidden % q4k.block_values != 0 or c.intermediate % q4k.block_values != 0 or c.qDim() % q4k.block_values != 0)
         return fail(problem, "config.json", "hidden, intermediate and query widths must be multiples of 256", error.TensorShape);
-    const expected = 3 + @as(usize, c.layers) * layer_specs.len;
+    const expected = 3 + @as(usize, c.layers) * (layer_specs.len + @as(usize, if (official) 2 else 0));
     var name_buf: [96]u8 = undefined;
     const layers = try a.alloc(Layer, c.layers);
     errdefer a.free(layers);
@@ -235,9 +231,9 @@ pub fn admit(a: std.mem.Allocator, c: config.Config, doc: *const gguf.Document, 
     }
     const V: u64 = c.vocab;
     const plan: Plan = .{
-        .embed = try slot(doc, problem, "token_embd.weight", .bf16, .{ c.hidden, V }),
+        .embed = try slot(doc, problem, "token_embd.weight", if (official) .q4k else .bf16, .{ c.hidden, V }),
         .final_norm = try slot(doc, problem, "output_norm.weight", .norm, .{ c.hidden, 1 }),
-        .lm_head = try slot(doc, problem, "output.weight", .bf16, .{ c.hidden, V }),
+        .lm_head = try slot(doc, problem, "output.weight", if (official) .q4k else .bf16, .{ c.hidden, V }),
         .layers = layers,
     };
     if (doc.tensors.len != expected) {

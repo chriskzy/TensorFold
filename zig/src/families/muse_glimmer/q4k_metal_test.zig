@@ -130,3 +130,19 @@ test "Q4_K embedding GPU: exact row reuse, guarded invalid token and FP64 RMS re
     }
     std.debug.print("Q4_K embedding tested {d} values; worst BF16 ULP {d}\n", .{ total, max_ulp });
 }
+
+test "Q4_K quantized globals and layers: full two-layer decode equals multirow verify" {
+    const pool = mtl.objc.Pool.push();
+    defer pool.pop();
+    const g = try Gpu.init();
+    defer g.deinit();
+    var base = try mg.kernels.Kernels.init(g.dev, g.lib);
+    defer base.deinit();
+    var k = try mg.q4k_kernels.Kernels.init(g.dev, g.lib);
+    defer k.deinit();
+    const result = try mg.q4k_parity.decodeVerifyWithGlobals(t.allocator, g.dev, g.q, &base, &k, true);
+    std.debug.print("Q4_K quantized globals decode/verify: {any}\n", .{result});
+    try t.expectEqual(@as(u32, 320), result.logits);
+    try t.expectEqual(@as(u32, 0), result.nonfinite);
+    try t.expectEqual(@as(u32, 0), result.mismatches);
+}
