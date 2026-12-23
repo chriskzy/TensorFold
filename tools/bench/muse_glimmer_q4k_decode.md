@@ -26,3 +26,5 @@ Base `59dd1fe8b7e32c5792f5a26d5d46c01720c3a4b0`, Zig 0.17.0, Metal 3.2 strict fl
 | 6656 | 202048 | P4 | 25.32% | 24.77% | 16/16 |
 
 For contrast, K6656/N256 is 12.09% slower in P2 and 79.10% slower in P4 on GPU. All small shapes and unmeasured shapes retain R1. Two seed/control experiments with the earlier compatibility shader independently showed substantially similar GPU trends; they are not this branch's production timing receipt. `zig build test-muse-glimmer-q4k-host -j1 --summary all` passed 74/74 host tests (37 Debug, 37 ReleaseSafe). The real inference checkpoint and repository-wide kernel contract are **not** qualified by this test. No FP32 logits path or GGUF admission expansion is claimed; those are separate compatibility work on this base.
+
+Rebased on upstream `ba89fa4d76068d974b1b09f30f21cc74eb8dd189`: all affected operator, shader, recording test and stub bytes are unchanged from the measured commit, the shader SHA remains identical, and the 74/74 host tests were rerun successfully. The 40-core model and 32-wide SIMD requirement are checked by the candidate dispatcher; any missing optional pipeline or unknown GPU core count retains the old path.
